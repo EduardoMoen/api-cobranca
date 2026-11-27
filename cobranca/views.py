@@ -454,16 +454,20 @@ def _importar_da_api(buscar, serializer_class, model):
             batch_size=IMPORT_BATCH_SIZE,
         )
 
-    return Response(
-        {
-            "paginas": data.get("totalPages"),
-            "total_registros_api": data.get("totalRecords"),
-            "total_recebidos": len(items),
-            "registros_apagados": apagados,
-            "total_importados": len(criados),
-        },
-        status=status.HTTP_201_CREATED,
-    )
+    resposta = {
+        "paginas": data.get("totalPages"),
+        "total_registros_api": data.get("totalRecords"),
+        "total_recebidos": len(items),
+        "registros_apagados": apagados,
+        "total_importados": len(criados),
+    }
+    nao_obtidos = data.get("nao_obtidos") or []
+    if nao_obtidos:
+        # Registros que a API externa não devolveu nem buscando um a um
+        resposta["total_nao_obtidos"] = len(nao_obtidos)
+        resposta["nao_obtidos"] = nao_obtidos[:MAX_ERROS_RETORNADOS]
+        resposta["paginas_com_falha"] = data.get("paginas_com_falha")
+    return Response(resposta, status=status.HTTP_201_CREATED)
 
 
 class ImportBoletosView(APIView):

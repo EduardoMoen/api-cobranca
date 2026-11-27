@@ -23,7 +23,9 @@ class ExternalApiError(Exception):
 # Requisições simultâneas à API externa ao buscar as páginas restantes
 EXTERNAL_MAX_WORKERS = int(os.getenv("EXTERNAL_API_MAX_WORKERS", "8"))
 EXTERNAL_TIMEOUT = int(os.getenv("EXTERNAL_API_TIMEOUT", "120"))
-EXTERNAL_RETRIES = 3
+EXTERNAL_RETRIES = 4
+# Registros por página pedidos à API externa (menos requisições que o padrão de 20)
+EXTERNAL_PAGE_SIZE = 500
 
 _thread_local = threading.local()
 
@@ -47,60 +49,129 @@ def _session() -> requests.Session:
     return session
 
 
-def _get_page(url: str, params: dict):
-    """GET com novas tentativas em erro de rede ou 5xx. Retorna o JSON ou None (erro definitivo)."""
+def _get_page_detalhado(url: str, params: dict):
+    """
+    GET com novas tentativas em erro de rede, 429 (limite de requisições) e 5xx.
+    Retorna (json, None) em sucesso ou (None, "motivo") em erro definitivo.
+    """
+    motivo = "erro desconhecido"
     for tentativa in range(1, EXTERNAL_RETRIES + 1):
+        espera = tentativa  # espera progressiva: 1s, 2s, 3s...
         try:
             response = _session().get(url, params=params, timeout=EXTERNAL_TIMEOUT)
-        except requests.RequestException:
-            if tentativa == EXTERNAL_RETRIES:
-                return None
+        except requests.RequestException as e:
+            motivo = f"falha de conexão: {e.__class__.__name__}"
         else:
             if response.status_code == 200:
-                return response.json()
-            if response.status_code < 500 or tentativa == EXTERNAL_RETRIES:
-                return None
-        time.sleep(tentativa)  # espera progressiva: 1s, 2s
-    return None
+                try:
+                    data = response.json()
+                except ValueError:
+                    return None, "resposta 200 que não é JSON"
+                if not isinstance(data, dict) or "result" not in data:
+                    return None, "resposta 200 sem o campo 'result'"
+                return data, None
+
+            corpo = (response.text or "").strip().replace("\n", " ")[:300]
+            motivo = f"HTTP {response.status_code}" + (f": {corpo}" if corpo else "")
+            if response.status_code != 429 and response.status_code < 500:
+                return None, motivo  # 4xx (exceto 429) não melhora repetindo
+            retry_after = response.headers.get("Retry-After", "")
+            if retry_after.isdigit():
+                espera = min(int(retry_after), 30)
+        if tentativa < EXTERNAL_RETRIES:
+            time.sleep(espera)
+    return None, motivo
 
 
-def buscar_todas_paginas(url: str):
+def _get_page(url: str, params: dict):
+    """Compatibilidade: retorna só o JSON (ou None)."""
+    return _get_page_detalhado(url, params)[0]
+
+
+def _recuperar_por_registro(url: str, indice: int, por_pagina: int, total_registros: int):
     """
-    Percorre todas as páginas da API externa, usando o tamanho de página padrão dela (sem PageSize).
+    Página que falha sempre (ex.: um registro com problema do lado da API):
+    busca registro a registro (PageSize=1) para aproveitar todos os que vierem.
+    Retorna (registros, [{"posicao", "motivo"}...] dos que não vieram).
+    """
+    registros, perdidos = [], []
+    inicio = indice * por_pagina
+    for posicao in range(inicio, min(inicio + por_pagina, total_registros)):
+        data, motivo = _get_page_detalhado(url, {"PageIndex": posicao, "PageSize": 1})
+        if data is None:
+            perdidos.append({"posicao": posicao + 1, "pagina": indice, "motivo": motivo})
+        else:
+            registros.extend(data.get("result") or [])
+    return registros, perdidos
+
+
+def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE):
+    """
+    Percorre todas as páginas da API externa, pedindo page_size registros por página.
 
     A resposta da API tem: result, currentPage (começa em 0), totalPages, totalRecords, totalItemByPage.
-    A 1ª página define quantas existem; as demais (PageIndex 1..totalPages-1) são buscadas em paralelo.
-    Retorna {"result": [...todos...], "totalPages", "totalRecords"} ou None se a 1ª página falhar.
-    Lança ExternalApiError se alguma das páginas seguintes falhar (evita importação incompleta).
+    1. A 1ª página define quantas existem; as demais (PageIndex 1..totalPages-1) vêm em paralelo.
+    2. Páginas que falharam são tentadas de novo, uma de cada vez (alivia limite de requisições).
+    3. Se ainda falharem, são buscadas registro a registro; o que não vier é listado em "nao_obtidos".
+
+    Retorna {"result", "totalPages", "totalRecords", "nao_obtidos"} ou None se a 1ª página falhar.
     """
-    primeira = _get_page(url, {})
-    if not primeira or "result" not in primeira:
+    primeira, _ = _get_page_detalhado(url, {"PageSize": page_size})
+    if primeira is None:
         return None
 
-    registros = list(primeira.get("result") or [])
     total_paginas = int(primeira.get("totalPages") or 0)
+    total_registros = int(primeira.get("totalRecords") or 0)
+    por_pagina = int(primeira.get("totalItemByPage") or len(primeira.get("result") or []) or 20)
     # Índice devolvido pela API na 1ª página (hoje 0). Não usar "or": 0 é um valor válido.
     pagina_inicial = primeira.get("currentPage")
     pagina_inicial = 0 if pagina_inicial is None else int(pagina_inicial)
+
+    paginas = {pagina_inicial: list(primeira.get("result") or [])}
     restantes = list(range(pagina_inicial + 1, pagina_inicial + total_paginas))
 
+    # 1) Em paralelo
+    falhas = {}
     if restantes:
         with ThreadPoolExecutor(max_workers=max(1, EXTERNAL_MAX_WORKERS)) as executor:
-            paginas = list(
+            resultados = list(
                 executor.map(
-                    lambda indice: _get_page(url, {"PageIndex": indice}),
+                    lambda i: _get_page_detalhado(url, {"PageIndex": i, "PageSize": page_size}),
                     restantes,
                 )
             )
-        for indice, pagina in zip(restantes, paginas):
-            if not pagina or "result" not in pagina:
-                raise ExternalApiError(f"Não foi possível obter a página {indice} de {total_paginas} da API.")
-            registros.extend(pagina.get("result") or [])
+        for indice, (data, motivo) in zip(restantes, resultados):
+            if data is None:
+                falhas[indice] = motivo
+            else:
+                paginas[indice] = list(data.get("result") or [])
 
+    # 2) De novo, uma de cada vez
+    for indice in list(falhas):
+        data, motivo = _get_page_detalhado(url, {"PageIndex": indice, "PageSize": page_size})
+        if data is None:
+            falhas[indice] = motivo
+        else:
+            paginas[indice] = list(data.get("result") or [])
+            del falhas[indice]
+
+    # 3) Registro a registro
+    nao_obtidos = []
+    for indice in list(falhas):
+        recuperados, perdidos = _recuperar_por_registro(url, indice - pagina_inicial, por_pagina, total_registros)
+        paginas[indice] = recuperados
+        nao_obtidos.extend(perdidos)
+
+    if nao_obtidos and len(nao_obtidos) >= total_registros:
+        raise ExternalApiError("Nenhum registro pôde ser obtido da API.")
+
+    registros = [r for indice in sorted(paginas) for r in paginas[indice]]
     return {
         "result": registros,
         "totalPages": total_paginas,
-        "totalRecords": primeira.get("totalRecords"),
+        "totalRecords": total_registros,
+        "nao_obtidos": nao_obtidos,
+        "paginas_com_falha": {str(i): m for i, m in falhas.items()},
     }
 
 
