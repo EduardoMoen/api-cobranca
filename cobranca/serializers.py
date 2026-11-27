@@ -1,4 +1,7 @@
 import re
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+from django.db import models
 from rest_framework import serializers
 from cobranca.models import (
     TipoCobranca,
@@ -242,7 +245,31 @@ class AcordoDetalheSerializer(serializers.ModelSerializer):
         return any(len(p.baixas.all()) > 0 for p in obj.acordo_parcelas.all())
 
 
+class DecimalArredondadoField(serializers.DecimalField):
+    """
+    Arredonda (meio para cima) para as casas decimais da coluna antes de validar.
+    A API externa envia valores como 0.1500 ou 8.9800; sem isso o DRF recusa
+    qualquer valor com mais casas do que o campo permite.
+    """
+
+    def to_internal_value(self, data):
+        if data not in (None, "") and self.decimal_places is not None:
+            try:
+                data = Decimal(str(data)).quantize(
+                    Decimal(1).scaleb(-self.decimal_places), rounding=ROUND_HALF_UP
+                )
+            except InvalidOperation:
+                pass  # deixa o DRF devolver a mensagem de valor inválido
+        return super().to_internal_value(data)
+
+
 class BoletoSerializer(serializers.ModelSerializer):
+    # Todos os DecimalField do model passam a arredondar em vez de recusar
+    serializer_field_mapping = {
+        **serializers.ModelSerializer.serializer_field_mapping,
+        models.DecimalField: DecimalArredondadoField,
+    }
+
     class Meta:
         model = BoletoApi
         fields = "__all__"
@@ -385,6 +412,24 @@ class BoletoImportacaoSerializer(serializers.ModelSerializer):
         ]
 
 class ResponsavelApiSerializer(serializers.ModelSerializer):
+    def to_internal_value(self, data):
+        """
+        Normaliza os textos da API externa antes de validar:
+        tira espaços, troca "" por null (as colunas aceitam null, não vazio)
+        e corta no tamanho da coluna (ex.: rg com 20, uf com 2).
+        """
+        if isinstance(data, dict):
+            data = dict(data)
+            for nome in self.Meta.fields:
+                valor = data.get(nome)
+                if isinstance(valor, str):
+                    valor = valor.strip()
+                    max_length = ResponsavelApi._meta.get_field(nome).max_length
+                    if max_length:
+                        valor = valor[:max_length]
+                    data[nome] = valor or None
+        return super().to_internal_value(data)
+
     class Meta:
         model = ResponsavelApi
         fields = [

@@ -405,18 +405,19 @@ class DividaViewSet(ModelViewSet):
         return Response(serializer.data)
 
 
-IMPORT_PAGE_SIZE = 1000
 IMPORT_BATCH_SIZE = 1000
 MAX_ERROS_RETORNADOS = 20
 
 
 def _importar_da_api(buscar, serializer_class, model):
     """
-    Busca todas as páginas da API externa, valida e grava em lote (bulk_create).
-    Tudo ou nada: se uma página falhar ou algum registro for inválido, nada é gravado.
+    Busca todas as páginas da API externa, valida e substitui o conteúdo da tabela.
+
+    Tudo ou nada: a tabela é esvaziada e recarregada na mesma transação.
+    Se uma página falhar ou algum registro for inválido, os dados atuais são mantidos.
     """
     try:
-        data = buscar(page_size=IMPORT_PAGE_SIZE)
+        data = buscar()
     except ExternalApiError as e:
         return Response({"error": str(e)}, status=status.HTTP_502_BAD_GATEWAY)
 
@@ -424,6 +425,13 @@ def _importar_da_api(buscar, serializer_class, model):
         return Response({"error": "Não foi possível obter dados da API"}, status=status.HTTP_400_BAD_REQUEST)
 
     items = data["result"]
+    if not items:
+        # Proteção: não apaga a tabela se a API responder vazio (ex.: instabilidade)
+        return Response(
+            {"error": "A API não retornou registros; os dados atuais foram mantidos."},
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+
     serializer = serializer_class(data=items, many=True)
     if not serializer.is_valid():
         erros = [
@@ -440,6 +448,7 @@ def _importar_da_api(buscar, serializer_class, model):
         )
 
     with transaction.atomic():
+        apagados, _ = model.objects.all().delete()
         criados = model.objects.bulk_create(
             [model(**valores) for valores in serializer.validated_data],
             batch_size=IMPORT_BATCH_SIZE,
@@ -450,6 +459,7 @@ def _importar_da_api(buscar, serializer_class, model):
             "paginas": data.get("totalPages"),
             "total_registros_api": data.get("totalRecords"),
             "total_recebidos": len(items),
+            "registros_apagados": apagados,
             "total_importados": len(criados),
         },
         status=status.HTTP_201_CREATED,

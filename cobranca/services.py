@@ -21,7 +21,7 @@ class ExternalApiError(Exception):
 
 
 # Requisições simultâneas à API externa ao buscar as páginas restantes
-EXTERNAL_MAX_WORKERS = int(os.getenv("EXTERNAL_API_MAX_WORKERS", "4"))
+EXTERNAL_MAX_WORKERS = int(os.getenv("EXTERNAL_API_MAX_WORKERS", "8"))
 EXTERNAL_TIMEOUT = int(os.getenv("EXTERNAL_API_TIMEOUT", "120"))
 EXTERNAL_RETRIES = 3
 
@@ -64,30 +64,31 @@ def _get_page(url: str, params: dict):
     return None
 
 
-def buscar_todas_paginas(url: str, page_size: int):
+def buscar_todas_paginas(url: str):
     """
-    Percorre todas as páginas da API externa (paginação PageIndex/PageSize).
+    Percorre todas as páginas da API externa, usando o tamanho de página padrão dela (sem PageSize).
 
-    A resposta da API tem: result, currentPage, totalPages, totalRecords, totalItemByPage.
-    A 1ª página define quantas existem; as demais são buscadas em paralelo.
+    A resposta da API tem: result, currentPage (começa em 0), totalPages, totalRecords, totalItemByPage.
+    A 1ª página define quantas existem; as demais (PageIndex 1..totalPages-1) são buscadas em paralelo.
     Retorna {"result": [...todos...], "totalPages", "totalRecords"} ou None se a 1ª página falhar.
     Lança ExternalApiError se alguma das páginas seguintes falhar (evita importação incompleta).
     """
-    primeira = _get_page(url, {"PageSize": page_size})
+    primeira = _get_page(url, {})
     if not primeira or "result" not in primeira:
         return None
 
     registros = list(primeira.get("result") or [])
-    total_paginas = int(primeira.get("totalPages") or 1)
-    # Usa o índice devolvido pela API (não depende de a contagem começar em 0 ou 1)
-    pagina_inicial = int(primeira.get("currentPage") or 1)
+    total_paginas = int(primeira.get("totalPages") or 0)
+    # Índice devolvido pela API na 1ª página (hoje 0). Não usar "or": 0 é um valor válido.
+    pagina_inicial = primeira.get("currentPage")
+    pagina_inicial = 0 if pagina_inicial is None else int(pagina_inicial)
     restantes = list(range(pagina_inicial + 1, pagina_inicial + total_paginas))
 
     if restantes:
         with ThreadPoolExecutor(max_workers=max(1, EXTERNAL_MAX_WORKERS)) as executor:
             paginas = list(
                 executor.map(
-                    lambda indice: _get_page(url, {"PageSize": page_size, "PageIndex": indice}),
+                    lambda indice: _get_page(url, {"PageIndex": indice}),
                     restantes,
                 )
             )
@@ -103,18 +104,18 @@ def buscar_todas_paginas(url: str, page_size: int):
     }
 
 
-def get_external_data(page_size: int):
+def get_external_data():
     """Boletos: todas as páginas da API externa."""
     # url = "https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/boletos/"
     url = "https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/boletos/"
-    return buscar_todas_paginas(url, page_size)
+    return buscar_todas_paginas(url)
 
 
-def get_responsaveis_api(page_size: int):
+def get_responsaveis_api():
     """Responsáveis: todas as páginas da API externa."""
     # url = "https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/responsaveis/"
     url = "https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/responsaveis/"
-    return buscar_todas_paginas(url, page_size)
+    return buscar_todas_paginas(url)
 
 def importar_responsaveis_com_boletos(page_size: int):
     # url = f"https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/responsaveis-com-boletos/?PageSize={page_size}"
