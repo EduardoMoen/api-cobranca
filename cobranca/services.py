@@ -1,5 +1,8 @@
 import requests
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
@@ -13,43 +16,105 @@ from cobranca.models import Divida, Baixa, AcordoParcela
 from cobranca.serializers import ResponsavelImportacaoSerializer
 
 
-def get_external_data(page_size: int):
-    url = f"https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/boletos/?PageSize={page_size}"
-    # url = f"https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/boletos/?PageSize={page_size}"
+class ExternalApiError(Exception):
+    """Falha ao obter uma página da API externa (a importação inteira é abortada)."""
 
 
+# Requisições simultâneas à API externa ao buscar as páginas restantes
+EXTERNAL_MAX_WORKERS = int(os.getenv("EXTERNAL_API_MAX_WORKERS", "4"))
+EXTERNAL_TIMEOUT = int(os.getenv("EXTERNAL_API_TIMEOUT", "120"))
+EXTERNAL_RETRIES = 3
+
+_thread_local = threading.local()
+
+
+def _external_headers():
     token = os.getenv("API_TOKEN")
-
-    headers = {
+    return {
         "X-API-KEY": token,
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
     }
 
-    response = requests.get(url, headers=headers)
-    if response.status_code == 200:
-        return response.json()
-    else:
+
+def _session() -> requests.Session:
+    """Uma sessão HTTP por thread: reaproveita a conexão TLS entre as páginas."""
+    session = getattr(_thread_local, "session", None)
+    if session is None:
+        session = requests.Session()
+        session.headers.update(_external_headers())
+        _thread_local.session = session
+    return session
+
+
+def _get_page(url: str, params: dict):
+    """GET com novas tentativas em erro de rede ou 5xx. Retorna o JSON ou None (erro definitivo)."""
+    for tentativa in range(1, EXTERNAL_RETRIES + 1):
+        try:
+            response = _session().get(url, params=params, timeout=EXTERNAL_TIMEOUT)
+        except requests.RequestException:
+            if tentativa == EXTERNAL_RETRIES:
+                return None
+        else:
+            if response.status_code == 200:
+                return response.json()
+            if response.status_code < 500 or tentativa == EXTERNAL_RETRIES:
+                return None
+        time.sleep(tentativa)  # espera progressiva: 1s, 2s
+    return None
+
+
+def buscar_todas_paginas(url: str, page_size: int):
+    """
+    Percorre todas as páginas da API externa (paginação PageIndex/PageSize).
+
+    A resposta da API tem: result, currentPage, totalPages, totalRecords, totalItemByPage.
+    A 1ª página define quantas existem; as demais são buscadas em paralelo.
+    Retorna {"result": [...todos...], "totalPages", "totalRecords"} ou None se a 1ª página falhar.
+    Lança ExternalApiError se alguma das páginas seguintes falhar (evita importação incompleta).
+    """
+    primeira = _get_page(url, {"PageSize": page_size})
+    if not primeira or "result" not in primeira:
         return None
+
+    registros = list(primeira.get("result") or [])
+    total_paginas = int(primeira.get("totalPages") or 1)
+    # Usa o índice devolvido pela API (não depende de a contagem começar em 0 ou 1)
+    pagina_inicial = int(primeira.get("currentPage") or 1)
+    restantes = list(range(pagina_inicial + 1, pagina_inicial + total_paginas))
+
+    if restantes:
+        with ThreadPoolExecutor(max_workers=max(1, EXTERNAL_MAX_WORKERS)) as executor:
+            paginas = list(
+                executor.map(
+                    lambda indice: _get_page(url, {"PageSize": page_size, "PageIndex": indice}),
+                    restantes,
+                )
+            )
+        for indice, pagina in zip(restantes, paginas):
+            if not pagina or "result" not in pagina:
+                raise ExternalApiError(f"Não foi possível obter a página {indice} de {total_paginas} da API.")
+            registros.extend(pagina.get("result") or [])
+
+    return {
+        "result": registros,
+        "totalPages": total_paginas,
+        "totalRecords": primeira.get("totalRecords"),
+    }
+
+
+def get_external_data(page_size: int):
+    """Boletos: todas as páginas da API externa."""
+    url = "https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/boletos/"
+    # url = "https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/boletos/"
+    return buscar_todas_paginas(url, page_size)
+
 
 def get_responsaveis_api(page_size: int):
-    url = f"https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/responsaveis/?PageSize={page_size}"
-    # url = f"https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/responsaveis/?PageSize={page_size}"
-
-
-    token = os.getenv("API_TOKEN")
-
-    headers = {
-        "X-API-KEY": token,
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
-    }
-
-    response = requests.get(url, headers=headers)
-    if response.status_code == 200:
-        return response.json()
-    else:
-        return None
+    """Responsáveis: todas as páginas da API externa."""
+    url = "https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/responsaveis/"
+    # url = "https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/responsaveis/"
+    return buscar_todas_paginas(url, page_size)
 
 def importar_responsaveis_com_boletos(page_size: int):
     # url = f"https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/responsaveis-com-boletos/?PageSize={page_size}"

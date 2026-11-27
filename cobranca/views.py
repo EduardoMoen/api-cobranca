@@ -45,7 +45,7 @@ from cobranca.models import (
     Lugar,
     Andamento,
     Acordo,
-    AcordoParcela, Divida, ResponsavelImportacao, Indice, BoletoImportacao,
+    AcordoParcela, Divida, ResponsavelImportacao, Indice, BoletoImportacao, ResponsavelApi,
 )
 from .pdf.carta import gerar_carta_pdf
 from .pdf.carta_por_entidade import carta_por_entidade
@@ -71,7 +71,7 @@ from cobranca.serializers import (
     AcordoDetalheSerializer,
 )
 from cobranca.services import get_external_data, importar_responsaveis_com_boletos, get_responsaveis_api, enviar_email, \
-    distribuir_parcela
+    distribuir_parcela, ExternalApiError
 
 
 class TipoCobrancaViewSet(ModelViewSet):
@@ -405,36 +405,69 @@ class DividaViewSet(ModelViewSet):
         return Response(serializer.data)
 
 
+IMPORT_PAGE_SIZE = 1000
+IMPORT_BATCH_SIZE = 1000
+MAX_ERROS_RETORNADOS = 20
+
+
+def _importar_da_api(buscar, serializer_class, model):
+    """
+    Busca todas as páginas da API externa, valida e grava em lote (bulk_create).
+    Tudo ou nada: se uma página falhar ou algum registro for inválido, nada é gravado.
+    """
+    try:
+        data = buscar(page_size=IMPORT_PAGE_SIZE)
+    except ExternalApiError as e:
+        return Response({"error": str(e)}, status=status.HTTP_502_BAD_GATEWAY)
+
+    if not data or "result" not in data:
+        return Response({"error": "Não foi possível obter dados da API"}, status=status.HTTP_400_BAD_REQUEST)
+
+    items = data["result"]
+    serializer = serializer_class(data=items, many=True)
+    if not serializer.is_valid():
+        erros = [
+            {"registro": indice, "erros": erro}
+            for indice, erro in enumerate(serializer.errors, start=1)
+            if erro
+        ]
+        return Response(
+            {
+                "error": f"{len(erros)} registro(s) inválido(s); nada foi importado.",
+                "erros": erros[:MAX_ERROS_RETORNADOS],
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    with transaction.atomic():
+        criados = model.objects.bulk_create(
+            [model(**valores) for valores in serializer.validated_data],
+            batch_size=IMPORT_BATCH_SIZE,
+        )
+
+    return Response(
+        {
+            "paginas": data.get("totalPages"),
+            "total_registros_api": data.get("totalRecords"),
+            "total_recebidos": len(items),
+            "total_importados": len(criados),
+        },
+        status=status.HTTP_201_CREATED,
+    )
+
+
 class ImportBoletosView(APIView):
+    """Importa todos os boletos da API externa para BoletoApi (todas as páginas)."""
+
     def post(self, request):
-        data = get_external_data(page_size=1000)
-
-        if not data or "result" not in data:
-            return Response({"error": "Não foi possível obter dados da API"}, status=status.HTTP_400_BAD_REQUEST)
-
-        items = data["result"]
-        serializer = BoletoSerializer(data=items, many=True)
-        if serializer.is_valid():
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
-        else:
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        return _importar_da_api(get_external_data, BoletoSerializer, BoletoApi)
 
 
 class ImportResponsaveisApi(APIView):
+    """Importa todos os responsáveis da API externa para ResponsavelApi (todas as páginas)."""
+
     def post(self, request):
-        data = get_responsaveis_api(page_size=1000)
-
-        if not data or "result" not in data:
-            return Response({"error": "Não foi possível obter dados da API"}, status=status.HTTP_400_BAD_REQUEST)
-
-        items = data["result"]
-        serializer = ResponsavelApiSerializer(data=items, many=True)
-        if serializer.is_valid():
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
-        else:
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        return _importar_da_api(get_responsaveis_api, ResponsavelApiSerializer, ResponsavelApi)
 
 
 class ImportarResponsaveisComBoletos(APIView):
