@@ -105,15 +105,15 @@ def buscar_todas_paginas(url: str, page_size: int):
 
 def get_external_data(page_size: int):
     """Boletos: todas as páginas da API externa."""
-    url = "https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/boletos/"
-    # url = "https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/boletos/"
+    # url = "https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/boletos/"
+    url = "https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/boletos/"
     return buscar_todas_paginas(url, page_size)
 
 
 def get_responsaveis_api(page_size: int):
     """Responsáveis: todas as páginas da API externa."""
-    url = "https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/responsaveis/"
-    # url = "https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/responsaveis/"
+    # url = "https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/responsaveis/"
+    url = "https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/responsaveis/"
     return buscar_todas_paginas(url, page_size)
 
 def importar_responsaveis_com_boletos(page_size: int):
