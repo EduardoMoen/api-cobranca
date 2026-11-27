@@ -120,3 +120,14 @@ class DividaFilter(django_filters.FilterSet):
         field_name="entidade_id",
         required=False,
     )
+
+
+class AcordoFilter(django_filters.FilterSet):
+    responsavel = django_filters.CharFilter(
+        field_name="responsavel_id",
+        required=False,
+    )
+    entidade = django_filters.CharFilter(
+        field_name="responsavel__entidade_id",
+        required=False,
+    )

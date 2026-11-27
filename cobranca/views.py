@@ -28,8 +28,9 @@ from cobranca.filters import (
     LugarFilter,
     PosicaoContratoFilter,
     AndamentoFilter,
-    EntidadeFilter, ResponsavelFilter, EscolaFilter, DividaFilter,
+    EntidadeFilter, ResponsavelFilter, EscolaFilter, DividaFilter, AcordoFilter,
 )
+from cobranca.acordos import excluir_acordo, salvar_acordo
 from cobranca.models import (
     TipoCobranca,
     Banco,
@@ -67,6 +68,7 @@ from cobranca.serializers import (
     AcordoParcelaSerializer,
     BoletoSerializer, DividaSerializer, ResponsavelListSerializer, EscolaListSerializer, DividaListSerializer,
     ResponsavelImportacaoSerializer, IndiceSerializer, ResponsavelApiSerializer, AcordoCreateSerializer,
+    AcordoDetalheSerializer,
 )
 from cobranca.services import get_external_data, importar_responsaveis_com_boletos, get_responsaveis_api, enviar_email, \
     distribuir_parcela
@@ -225,8 +227,38 @@ class AlineaViewSet(ModelViewSet):
 
 
 class AcordoViewSet(ModelViewSet):
-    queryset = Acordo.objects.all()
     serializer_class = AcordoSerializer
+    filterset_class = AcordoFilter
+
+    def get_queryset(self):
+        # Escopo por escritório (via entidade do responsável), como nos demais cadastros
+        user = self.request.user
+        return (
+            Acordo.objects.select_related("responsavel", "responsavel__entidade")
+            .prefetch_related("acordo_parcelas", "dividas")
+            .filter(responsavel__entidade__escritorio_id=user.escritorio_id)
+            .order_by("-data", "id")
+        )
+
+    @action(detail=True, methods=["get"])
+    def detalhe(self, request, pk=None):
+        """Acordo completo para a tela de cadastro (parcelas e dívidas detalhadas)."""
+        acordo = self.get_object()
+        acordo = (
+            Acordo.objects.select_related("responsavel")
+            .prefetch_related(
+                "acordo_parcelas__baixas",
+                "dividas__entidade",
+                "dividas__responsavel",
+            )
+            .get(pk=acordo.pk)
+        )
+        return Response(AcordoDetalheSerializer(acordo).data)
+
+    def destroy(self, request, *args, **kwargs):
+        """Desvincula as dívidas e apaga parcelas e acordo (bloqueado se houver baixas)."""
+        excluir_acordo(self.get_object())
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class AcordoParcelaViewSet(ModelViewSet):
@@ -255,6 +287,7 @@ class DividaViewSet(ModelViewSet):
             "andamento",
             "lugar",
             "acordo",
+            "acordo__responsavel",
             "banco",
             "alinea",
             "tipoCobranca",
@@ -1038,30 +1071,16 @@ class ImportCsvView(APIView):
 
 
 class CriarAcordo(APIView):
-    @transaction.atomic
-    def post(self, request):
+    """
+    Cria o acordo, as parcelas e marca as dívidas (Divida.acordo) em uma única transação.
+    Corpo: {responsavelId, data, valorTotal, parcelas: [{dataVencimento, valor, dataPagamento?}], dividaIds}
+    """
 
+    def post(self, request):
         serializer = AcordoCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        dados = serializer.validated_data
-
-        acordo = Acordo.objects.create(
-            responsavel=dados["responsavelId"],
-            data=dados["data"],
-            valor=dados["valorTotal"]
-        )
-
-        for parcela in dados["parcelas"]:
-            AcordoParcela.objects.create(
-                acordo=acordo,
-                vencimento=parcela["dataVencimento"],
-                valor=parcela["valor"],
-            )
-
-        Divida.objects.filter(
-            id__in=[d.id for d in dados["dividaIds"]]
-        ).update(acordo=acordo)
+        acordo = salvar_acordo(serializer.validated_data, request.user.escritorio_id)
 
         return Response(
             {
@@ -1070,6 +1089,27 @@ class CriarAcordo(APIView):
             },
             status=201
         )
+
+
+class AtualizarAcordo(APIView):
+    """
+    Altera um acordo: cabeçalho, substitui as parcelas e ajusta as dívidas vinculadas.
+    Mesmo corpo de criar-acordo. Bloqueado se alguma parcela já tiver baixa.
+    """
+
+    def put(self, request, acordo_id):
+        acordo = get_object_or_404(
+            Acordo,
+            id=acordo_id,
+            responsavel__entidade__escritorio_id=request.user.escritorio_id,
+        )
+
+        serializer = AcordoCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        acordo = salvar_acordo(serializer.validated_data, request.user.escritorio_id, acordo)
+
+        return Response({"id": acordo.id, "mensagem": "Acordo atualizado com sucesso"})
 
 
 class BaixarParcela(APIView):

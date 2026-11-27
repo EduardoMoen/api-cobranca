@@ -142,28 +142,104 @@ class AcordoSerializer(serializers.ModelSerializer):
         many=True,
         read_only=True,
     )
+    # Campos somente leitura acrescentados para a listagem de acordos
+    responsavel_nome = serializers.CharField(source="responsavel.nome", read_only=True)
+    responsavel_cpf = serializers.CharField(source="responsavel.cpf", read_only=True)
 
     class Meta:
         model = Acordo
-        fields = ["responsavel", "data", "valor", "parcelas", "dividas"]
+        fields = [
+            "id",
+            "responsavel",
+            "responsavel_nome",
+            "responsavel_cpf",
+            "data",
+            "valor",
+            "parcelas",
+            "dividas",
+        ]
 
 
 class AcordoParcelaCreateSerializer(serializers.Serializer):
     dataVencimento = serializers.DateField()
-    valor = serializers.DecimalField(max_digits=12, decimal_places=2)
+    # numeric(10, 2) no banco
+    valor = serializers.DecimalField(max_digits=10, decimal_places=2)
+    dataPagamento = serializers.DateField(required=False, allow_null=True)
 
 
 class AcordoCreateSerializer(serializers.Serializer):
     responsavelId = serializers.PrimaryKeyRelatedField(
-        queryset=Responsavel.objects.all()
+        queryset=Responsavel.objects.select_related("entidade")
     )
     data = serializers.DateField()
-    valorTotal = serializers.DecimalField(max_digits=12, decimal_places=2)
+    # numeric(10, 2) no banco
+    valorTotal = serializers.DecimalField(max_digits=10, decimal_places=2)
     parcelas = AcordoParcelaCreateSerializer(many=True)
     dividaIds = serializers.PrimaryKeyRelatedField(
-        queryset=Divida.objects.all(),
+        queryset=Divida.objects.select_related("entidade"),
         many=True,
     )
+
+
+class AcordoDetalheParcelaSerializer(serializers.ModelSerializer):
+    baixada = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AcordoParcela
+        fields = ["id", "vencimento", "valor", "data_pagamento", "baixada"]
+
+    def get_baixada(self, obj):
+        # .all() aproveita o prefetch_related("acordo_parcelas__baixas") da view
+        return len(obj.baixas.all()) > 0
+
+
+class AcordoDetalheDividaSerializer(serializers.ModelSerializer):
+    entidade_nome = serializers.CharField(source="entidade.nome", read_only=True)
+    responsavel_nome = serializers.CharField(source="responsavel.nome", read_only=True)
+
+    class Meta:
+        model = Divida
+        fields = [
+            "id",
+            "entidade",
+            "entidade_nome",
+            "responsavel",
+            "responsavel_nome",
+            "numeroCobranca",
+            "parcela",
+            "dataVencimento",
+            "valorCobranca",
+            "nomeAluno",
+        ]
+
+
+class AcordoDetalheSerializer(serializers.ModelSerializer):
+    """Acordo completo para a tela de cadastro: responsável, parcelas e dívidas detalhadas."""
+
+    responsavel_nome = serializers.CharField(source="responsavel.nome", read_only=True)
+    responsavel_cpf = serializers.CharField(source="responsavel.cpf", read_only=True)
+    entidade = serializers.UUIDField(source="responsavel.entidade_id", read_only=True)
+    parcelas = AcordoDetalheParcelaSerializer(source="acordo_parcelas", many=True, read_only=True)
+    dividas = AcordoDetalheDividaSerializer(many=True, read_only=True)
+    tem_baixas = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Acordo
+        fields = [
+            "id",
+            "data",
+            "valor",
+            "entidade",
+            "responsavel",
+            "responsavel_nome",
+            "responsavel_cpf",
+            "parcelas",
+            "dividas",
+            "tem_baixas",
+        ]
+
+    def get_tem_baixas(self, obj):
+        return any(len(p.baixas.all()) > 0 for p in obj.acordo_parcelas.all())
 
 
 class BoletoSerializer(serializers.ModelSerializer):
