@@ -488,18 +488,38 @@ class ImportResponsaveisApi(APIView):
 class ImportarResponsaveisComBoletos(APIView):
     @transaction.atomic
     def post(self, request):
-        # Filtro opcional repassado à API externa: ?StatusCobranca=2
-        status_cobranca = request.query_params.get("StatusCobranca")
-        if status_cobranca is not None:
-            try:
-                status_cobranca = int(status_cobranca)
-            except ValueError:
-                return Response(
-                    {"error": "StatusCobranca deve ser um número inteiro."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
 
-        data = importar_responsaveis_com_boletos(page_size=1000, status_cobranca=status_cobranca)
+        data = importar_responsaveis_com_boletos(1)
+
+        if not data or "result" not in data:
+            return Response(
+                {"error": "Não foi possível obter dados da API"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        items = data["result"]
+
+        serializer = ResponsavelImportacaoSerializer(
+            data=items,
+            many=True,
+        )
+
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        return Response(
+            {
+                "total_recebidos": len(items),
+                "total_importados": len(items),
+            },
+            status=status.HTTP_200_OK
+        )
+
+class ImportarResponsaveisComBoletos2(APIView):
+    @transaction.atomic
+    def post(self, request):
+
+        data = importar_responsaveis_com_boletos(2)
 
         if not data or "result" not in data:
             return Response(
