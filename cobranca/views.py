@@ -125,7 +125,7 @@ class EscolaViewSet(ModelViewSet):
         user = self.request.user
         queryset = Escola.objects.select_related(
             "entidade", "entidade__escritorio"
-        ).filter(entidade__escritorio_id=user.escritorio_id)
+        ).filter(entidade__escritorio_id=user.escritorio_id).order_by("nome", "id")
 
         return queryset
 
