@@ -1,7 +1,7 @@
 import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from django.db import models
+from django.db import models, transaction
 from rest_framework import serializers
 from cobranca.models import (
     TipoCobranca,
@@ -348,13 +348,44 @@ class DividaSerializer(serializers.ModelSerializer):
         allow_null=True,
     )
 
+    # Aba "Observações" da tela de dívida: é a obs do RESPONSÁVEL da dívida (não da dívida).
+    # Se vier no corpo, grava em responsavel.obs junto com a dívida.
+    obsResponsavel = serializers.CharField(
+        write_only=True, required=False, allow_null=True, allow_blank=True
+    )
+
     class Meta:
         model = Divida
         fields = "__all__"
         validators = []
 
+    def _salvar_obs_responsavel(self, divida, obs):
+        responsavel = divida.responsavel
+        responsavel.obs = obs or None
+        responsavel.save(update_fields=["obs"])
+
+    def create(self, validated_data):
+        tem_obs = "obsResponsavel" in validated_data
+        obs = validated_data.pop("obsResponsavel", None)
+        with transaction.atomic():
+            divida = super().create(validated_data)
+            if tem_obs:
+                self._salvar_obs_responsavel(divida, obs)
+        return divida
+
+    def update(self, instance, validated_data):
+        tem_obs = "obsResponsavel" in validated_data
+        obs = validated_data.pop("obsResponsavel", None)
+        with transaction.atomic():
+            divida = super().update(instance, validated_data)
+            if tem_obs:
+                self._salvar_obs_responsavel(divida, obs)
+        return divida
+
 
 class DividaListSerializer(DividaSerializer):
+    # Leitura: obs do responsável da dívida
+    obsResponsavel = serializers.CharField(source="responsavel.obs", read_only=True, allow_null=True)
     entidade = EntidadeSerializer(read_only=True)
     responsavel = ResponsavelSerializer(read_only=True)
     responsavelAtual = ResponsavelSerializer(read_only=True)
