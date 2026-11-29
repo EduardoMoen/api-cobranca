@@ -82,6 +82,12 @@ class EscolaSerializer(serializers.ModelSerializer):
         model = Escola
         fields = "__all__"
 
+    def validate_entidade(self, value):
+        # Na alteração a entidade da escola não pode ser trocada
+        if self.instance is not None and value.pk != self.instance.entidade_id:
+            raise serializers.ValidationError("A entidade da escola não pode ser alterada.")
+        return value
+
 
 class EscolaListSerializer(EscolaSerializer):
     entidade = EntidadeSerializer(read_only=True)
@@ -99,6 +105,12 @@ class ResponsavelSerializer(serializers.ModelSerializer):
 
     def validate_cpf(self, value):
         return re.sub(r'\D', '', value)
+
+    def validate_entidade(self, value):
+        # Na alteração a entidade do responsável não pode ser trocada
+        if self.instance is not None and value.pk != self.instance.entidade_id:
+            raise serializers.ValidationError("A entidade do responsável não pode ser alterada.")
+        return value
 
 
 class ResponsavelListSerializer(ResponsavelSerializer):
