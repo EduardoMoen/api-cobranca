@@ -188,9 +188,11 @@ def get_responsaveis_api():
     url = "https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/responsaveis/"
     return buscar_todas_paginas(url)
 
-def importar_responsaveis_com_boletos(page_size: int):
+def importar_responsaveis_com_boletos(page_size: int, status_cobranca: int | None = None):
     # url = f"https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/responsaveis-com-boletos/?PageSize={page_size}"
     url = f"https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/responsaveis-com-boletos/?PageSize={page_size}"
+    if status_cobranca is not None:
+        url += f"&StatusCobranca={status_cobranca}"
 
 
     token = os.getenv("API_TOKEN")
