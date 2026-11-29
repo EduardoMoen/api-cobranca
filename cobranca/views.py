@@ -485,65 +485,108 @@ class ImportResponsaveisApi(APIView):
         return _importar_da_api(get_responsaveis_api, ResponsavelApiSerializer, ResponsavelApi)
 
 
-class ImportarResponsaveisComBoletos(APIView):
-    @transaction.atomic
-    def post(self, request):
+def _codigos_escola(codigo_escola: str):
+    """'ENTIDADE|ESCOLA' → (entidade, escola); sem '|' a escola é '1' (mesma regra do serializer)."""
+    try:
+        cod_entidade, cod_escola = codigo_escola.split("|")
+    except ValueError:
+        cod_entidade, cod_escola = codigo_escola, "1"
+    return str(cod_entidade), str(cod_escola)
 
-        data = importar_responsaveis_com_boletos(1)
 
-        if not data or "result" not in data:
-            return Response(
-                {"error": "Não foi possível obter dados da API"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+def _importar_responsaveis_com_boletos(status_cobranca: int):
+    """
+    Busca TODAS as páginas de responsaveis-com-boletos?StatusCobranca=<status>
+    (mesma paginação do importar-boletosApi) e grava no staging
+    (ResponsavelImportacao + BoletoImportacao + TelefoneImportacao).
 
-        items = data["result"]
+    Não apaga o staging antes (use "Limpar Importação"): assim os status 1 e 2 se somam.
+    Tudo ou nada: registro inválido ou entidade/escola não cadastrada → nada é gravado.
+    """
+    try:
+        data = importar_responsaveis_com_boletos(status_cobranca)
+    except ExternalApiError as e:
+        return Response({"error": str(e)}, status=status.HTTP_502_BAD_GATEWAY)
 
-        serializer = ResponsavelImportacaoSerializer(
-            data=items,
-            many=True,
-        )
+    items = data["result"]
 
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-
+    serializer = ResponsavelImportacaoSerializer(data=items, many=True)
+    if not serializer.is_valid():
+        erros = [
+            {"registro": indice, "cpf": (items[indice - 1] or {}).get("cpf"), "erros": erro}
+            for indice, erro in enumerate(serializer.errors, start=1)
+            if erro
+        ]
         return Response(
             {
-                "total_recebidos": len(items),
-                "total_importados": len(items),
+                "error": f"{len(erros)} registro(s) inválido(s); nada foi importado.",
+                "erros": erros[:MAX_ERROS_RETORNADOS],
             },
-            status=status.HTTP_200_OK
+            status=status.HTTP_400_BAD_REQUEST,
         )
+
+    # Entidades e escolas em 2 consultas (o serializer.save() fazia ~3 INSERTs por responsável)
+    chaves = {_codigos_escola(r["codigo_escola"]) for r in serializer.validated_data}
+    entidades = {str(e.codigo): e for e in Entidade.objects.filter(codigo__in={c[0] for c in chaves})}
+    escolas = {
+        (str(e.entidade.codigo), str(e.codigo)): e
+        for e in Escola.objects.select_related("entidade").filter(entidade__in=entidades.values())
+    }
+    faltando = sorted(f"{ent}|{esc}" for ent, esc in chaves if (ent, esc) not in escolas)
+    if faltando:
+        return Response(
+            {
+                "error": f"{len(faltando)} entidade/escola não cadastrada(s); nada foi importado.",
+                "nao_cadastradas": faltando[:MAX_ERROS_RETORNADOS],
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    responsaveis, boletos, telefones = [], [], []
+    for valores in serializer.validated_data:
+        valores = dict(valores)
+        boletos_data = valores.pop("boletos", [])
+        telefones_data = valores.pop("telefones", [])
+        responsavel = ResponsavelImportacao(**valores)  # o UUID é gerado aqui, antes do INSERT
+        escola = escolas[_codigos_escola(responsavel.codigo_escola)]
+        responsaveis.append(responsavel)
+        boletos.extend(BoletoImportacao(responsavel=responsavel, escola=escola, **b) for b in boletos_data)
+        telefones.extend(TelefoneImportacao(responsavel=responsavel, **t) for t in telefones_data)
+
+    with transaction.atomic():
+        ResponsavelImportacao.objects.bulk_create(responsaveis, batch_size=IMPORT_BATCH_SIZE)
+        BoletoImportacao.objects.bulk_create(boletos, batch_size=IMPORT_BATCH_SIZE)
+        TelefoneImportacao.objects.bulk_create(telefones, batch_size=IMPORT_BATCH_SIZE)
+
+    resposta = {
+        "status_cobranca": status_cobranca,
+        "paginas": data.get("totalPages"),
+        "total_registros_api": data.get("totalRecords"),
+        "total_recebidos": len(items),
+        "total_importados": len(responsaveis),
+        "boletos_importados": len(boletos),
+        "telefones_importados": len(telefones),
+    }
+    nao_obtidos = data.get("nao_obtidos") or []
+    if nao_obtidos:
+        resposta["total_nao_obtidos"] = len(nao_obtidos)
+        resposta["nao_obtidos"] = nao_obtidos[:MAX_ERROS_RETORNADOS]
+        resposta["paginas_com_falha"] = data.get("paginas_com_falha")
+    return Response(resposta, status=status.HTTP_200_OK)
+
+
+class ImportarResponsaveisComBoletos(APIView):
+    """StatusCobranca=1, todas as páginas."""
+
+    def post(self, request):
+        return _importar_responsaveis_com_boletos(1)
+
 
 class ImportarResponsaveisComBoletos2(APIView):
-    @transaction.atomic
+    """StatusCobranca=2, todas as páginas."""
+
     def post(self, request):
-
-        data = importar_responsaveis_com_boletos(2)
-
-        if not data or "result" not in data:
-            return Response(
-                {"error": "Não foi possível obter dados da API"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        items = data["result"]
-
-        serializer = ResponsavelImportacaoSerializer(
-            data=items,
-            many=True,
-        )
-
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-
-        return Response(
-            {
-                "total_recebidos": len(items),
-                "total_importados": len(items),
-            },
-            status=status.HTTP_200_OK
-        )
+        return _importar_responsaveis_com_boletos(2)
 
 def extrato_view(request, responsavel_id):
     #Busca responsavel

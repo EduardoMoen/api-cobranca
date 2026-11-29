@@ -88,7 +88,7 @@ def _get_page(url: str, params: dict):
     return _get_page_detalhado(url, params)[0]
 
 
-def _recuperar_por_registro(url: str, indice: int, por_pagina: int, total_registros: int):
+def _recuperar_por_registro(url: str, indice: int, por_pagina: int, total_registros: int, extra_params: dict | None = None):
     """
     Página que falha sempre (ex.: um registro com problema do lado da API):
     busca registro a registro (PageSize=1) para aproveitar todos os que vierem.
@@ -97,7 +97,7 @@ def _recuperar_por_registro(url: str, indice: int, por_pagina: int, total_regist
     registros, perdidos = [], []
     inicio = indice * por_pagina
     for posicao in range(inicio, min(inicio + por_pagina, total_registros)):
-        data, motivo = _get_page_detalhado(url, {"PageIndex": posicao, "PageSize": 1})
+        data, motivo = _get_page_detalhado(url, {**(extra_params or {}), "PageIndex": posicao, "PageSize": 1})
         if data is None:
             perdidos.append({"posicao": posicao + 1, "pagina": indice, "motivo": motivo})
         else:
@@ -105,7 +105,7 @@ def _recuperar_por_registro(url: str, indice: int, por_pagina: int, total_regist
     return registros, perdidos
 
 
-def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE):
+def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE, extra_params: dict | None = None):
     """
     Percorre todas as páginas da API externa, pedindo page_size registros por página.
 
@@ -114,11 +114,19 @@ def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE):
     2. Páginas que falharam são tentadas de novo, uma de cada vez (alivia limite de requisições).
     3. Se ainda falharem, são buscadas registro a registro; o que não vier é listado em "nao_obtidos".
 
+    extra_params (ex.: {"StatusCobranca": 2}) vai em todas as requisições, junto com PageIndex/PageSize.
+
     Retorna {"result", "totalPages", "totalRecords", "nao_obtidos"} ou None se a 1ª página falhar.
     """
-    primeira, _ = _get_page_detalhado(url, {"PageSize": page_size})
+    extras = dict(extra_params or {})
+
+    def params(**kw):
+        return {**extras, **kw}
+
+    primeira, motivo = _get_page_detalhado(url, params(PageSize=page_size))
     if primeira is None:
-        return None
+        # Quem chama (_importar_da_api e a importação com boletos) devolve 502 com este motivo
+        raise ExternalApiError(f"Não foi possível obter a 1ª página da API: {motivo}")
 
     total_paginas = int(primeira.get("totalPages") or 0)
     total_registros = int(primeira.get("totalRecords") or 0)
@@ -136,7 +144,7 @@ def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE):
         with ThreadPoolExecutor(max_workers=max(1, EXTERNAL_MAX_WORKERS)) as executor:
             resultados = list(
                 executor.map(
-                    lambda i: _get_page_detalhado(url, {"PageIndex": i, "PageSize": page_size}),
+                    lambda i: _get_page_detalhado(url, params(PageIndex=i, PageSize=page_size)),
                     restantes,
                 )
             )
@@ -148,7 +156,7 @@ def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE):
 
     # 2) De novo, uma de cada vez
     for indice in list(falhas):
-        data, motivo = _get_page_detalhado(url, {"PageIndex": indice, "PageSize": page_size})
+        data, motivo = _get_page_detalhado(url, params(PageIndex=indice, PageSize=page_size))
         if data is None:
             falhas[indice] = motivo
         else:
@@ -158,7 +166,9 @@ def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE):
     # 3) Registro a registro
     nao_obtidos = []
     for indice in list(falhas):
-        recuperados, perdidos = _recuperar_por_registro(url, indice - pagina_inicial, por_pagina, total_registros)
+        recuperados, perdidos = _recuperar_por_registro(
+            url, indice - pagina_inicial, por_pagina, total_registros, extras
+        )
         paginas[indice] = recuperados
         nao_obtidos.extend(perdidos)
 
@@ -189,22 +199,10 @@ def get_responsaveis_api():
     return buscar_todas_paginas(url)
 
 def importar_responsaveis_com_boletos(status: int):
-    # url = f"https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/responsaveis-com-boletos/?PageSize={page_size}"
-    url = f"https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/responsaveis-com-boletos/?PageSize=1000&StatusCobranca={status}"
-
-    token = os.getenv("API_TOKEN")
-
-    headers = {
-        "X-API-KEY": token,
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
-    }
-
-    response = requests.get(url, headers=headers)
-    if response.status_code == 200:
-        return response.json()
-    else:
-        return None
+    """Responsáveis com boletos do StatusCobranca informado: todas as páginas da API externa."""
+    # url = "https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/responsaveis-com-boletos/"
+    url = "https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/responsaveis-com-boletos/"
+    return buscar_todas_paginas(url, extra_params={"StatusCobranca": status})
 
 def enviar_email():
     html_content = render_to_string("emails/email.html")
