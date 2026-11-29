@@ -30,6 +30,18 @@ class UsuarioAdmin(UserAdmin):
         ("Escritório", {"fields": ("escritorio",)}),
     )
 
+    def get_form(self, request, obj=None, **kwargs):
+        """
+        O campo username do Django vem com autocomplete="username": o gerenciador de senhas
+        do navegador preenchia ali o login de quem está usando o admin, trocando o username
+        do usuário em edição. Desliga o preenchimento automático nas telas de criar e editar.
+        """
+        form = super().get_form(request, obj, **kwargs)
+        campo = form.base_fields.get("username")
+        if campo is not None:
+            campo.widget.attrs["autocomplete"] = "off"
+        return form
+
 @admin.register(Escritorio)
 class EscritorioAdmin(admin.ModelAdmin):
     list_display = ("id", "nome", "endereco", "fone", "email")
