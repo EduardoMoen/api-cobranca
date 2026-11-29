@@ -75,19 +75,19 @@ from cobranca.services import get_external_data, importar_responsaveis_com_bolet
 
 
 class TipoCobrancaViewSet(ModelViewSet):
-    queryset = TipoCobranca.objects.all()
+    queryset = TipoCobranca.objects.all().order_by("nome")
     serializer_class = TipoCobrancaSerializer
     filterset_class = TipoCobrancaFilter
 
 
 class BancoViewSet(ModelViewSet):
-    queryset = Banco.objects.all()
+    queryset = Banco.objects.all().order_by("nome")
     serializer_class = BancoSerializer
     filterset_class = BancoFilter
 
 
 class EscritorioViewSet(ModelViewSet):
-    queryset = Escritorio.objects.all()
+    queryset = Escritorio.objects.all().order_by("nome")
     serializer_class = EscritorioSerializer
     filterset_class = EscritorioFilter
 
@@ -97,7 +97,7 @@ class PosicaoChequeViewSet(ModelViewSet):
     filterset_class = PosicaoChequeFilter
 
     def get_queryset(self):
-        queryset = PosicaoCheque.objects.all()
+        queryset = PosicaoCheque.objects.all().order_by("nome")
 
         if self.request.method == 'GET':
             user = self.request.user
@@ -193,7 +193,7 @@ class PosicaoContratoViewSet(ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        queryset = PosicaoContrato.objects.filter(escritorio_id=user.escritorio_id)
+        queryset = PosicaoContrato.objects.filter(escritorio_id=user.escritorio_id).order_by("nome")
 
         return queryset
 
@@ -204,7 +204,7 @@ class LugarViewSet(ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        queryset = Lugar.objects.filter(escritorio_id=user.escritorio_id)
+        queryset = Lugar.objects.filter(escritorio_id=user.escritorio_id).order_by("nome")
 
         return queryset
 
@@ -215,13 +215,13 @@ class AndamentoViewSet(ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        queryset = Andamento.objects.filter(escritorio_id=user.escritorio_id)
+        queryset = Andamento.objects.filter(escritorio_id=user.escritorio_id).order_by("nome")
 
         return queryset
 
 
 class AlineaViewSet(ModelViewSet):
-    queryset = Alinea.objects.all()
+    queryset = Alinea.objects.all().order_by("id")
     serializer_class = AlineaSerializer
     filterset_class = AlineaFilter
 
