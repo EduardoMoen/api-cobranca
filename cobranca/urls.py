@@ -27,7 +27,7 @@ from cobranca.views import (
     ImportCsvView,
     carta_por_entidade_view,
     carta_por_escola_view, carta_word_view, carta_por_escola_word_view, carta_por_entidade_word_view, CriarAcordo,
-    BaixarParcela, PrimeiraParcelaNaoPagaView, AtualizarAcordo,
+    BaixarParcela, PrimeiraParcelaNaoPagaView, AtualizarAcordo, LimparImportacao,
 )
 
 app_name = "cobranca"
@@ -62,6 +62,7 @@ urlpatterns = router.urls + [
     path("dividas/<uuid:escola_id>/carta-escola-word/", carta_por_escola_word_view, name="carta-escola-word"),
     path("dividas/<uuid:entidade_id>/carta-entidade/", carta_por_entidade_view, name="carta-por-entidade"),
     path("dividas/<uuid:entidade_id>/carta-entidade-word/", carta_por_entidade_word_view, name="carta-entidade-word"),
+    path("limpar-importacao/", LimparImportacao.as_view(), name="limpar-importacao"),
     path("validar-responsaveis/", ValidarResponsaveis.as_view(), name="validar-responsaveis"),
     path("validar-boletos/", ValidarBoletos.as_view(), name="validar-boletos"),
     path("importar-csv/", ImportCsvView.as_view(), name="importar-csv"),

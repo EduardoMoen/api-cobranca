@@ -46,6 +46,7 @@ from cobranca.models import (
     Andamento,
     Acordo,
     AcordoParcela, Divida, ResponsavelImportacao, Indice, BoletoImportacao, ResponsavelApi,
+    TelefoneImportacao,
 )
 from .pdf.carta import gerar_carta_pdf
 from .pdf.carta_por_entidade import carta_por_entidade
@@ -620,6 +621,28 @@ class EnviarEmail(APIView):
         enviar_email()
 
         return Response({"message": "Email enviado!"})
+
+
+class LimparImportacao(APIView):
+    """
+    Apaga as tabelas de staging da importação:
+    cobranca_boletoimportacao, cobranca_telefoneimportacao e cobranca_responsavelimportacao.
+    Os telefones também saem porque apontam para o responsável com PROTECT.
+    Não mexe em Responsavel nem em Divida.
+    """
+
+    @transaction.atomic
+    def post(self, request):
+        boletos, _ = BoletoImportacao.objects.all().delete()
+        telefones, _ = TelefoneImportacao.objects.all().delete()
+        responsaveis, _ = ResponsavelImportacao.objects.all().delete()
+        return Response(
+            {
+                "boletos_apagados": boletos,
+                "telefones_apagados": telefones,
+                "responsaveis_apagados": responsaveis,
+            }
+        )
 
 
 class ValidarResponsaveis(APIView):
