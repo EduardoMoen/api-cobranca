@@ -86,6 +86,8 @@ class Responsavel(models.Model):
     estado_civil = models.CharField(max_length=255, null=True, blank=True)
     email = models.CharField(max_length=255, null=True, blank=True)
     telefones = models.CharField(max_length=255, null=True, blank=True)
+    # Coluna já existente no banco; registrada na migration 0033 (sem SQL)
+    obs = models.TextField(null=True, blank=True)
     entidade = models.ForeignKey(Entidade, on_delete=models.PROTECT, related_name="responsaveis")
 
     class Meta:
