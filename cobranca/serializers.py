@@ -485,6 +485,28 @@ class ResponsavelImportacaoSerializer(serializers.ModelSerializer):
             "boletos",
             "telefones",
         ]
+        # A API externa manda alguns responsáveis sem cidade/UF/CEP: aceita vazio
+        extra_kwargs = {
+            "cidade": {"allow_blank": True},
+            "uf": {"allow_blank": True},
+            "cep": {"allow_blank": True},
+        }
+
+    # Valores usados quando a API externa manda o campo vazio ("", só espaços ou null)
+    PADROES_SE_VAZIO = {
+        "cpf": "10000000000",
+        "endereco": "não informado",
+        "barrio": "não informado",
+    }
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict):
+            data = dict(data)
+            for campo, padrao in self.PADROES_SE_VAZIO.items():
+                valor = data.get(campo)
+                if valor is None or (isinstance(valor, str) and not valor.strip()):
+                    data[campo] = padrao
+        return super().to_internal_value(data)
 
     def create(self, validated_data):
         boletos_data = validated_data.pop("boletos", [])
