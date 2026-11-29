@@ -7,6 +7,8 @@ class CustomRefreshToken(RefreshToken):
         token = super().for_user(user)
 
         token["username"] = user.username
+        # O frontend mostra o menu Admin (e telas de superusuário) só quando é true
+        token["is_superuser"] = bool(user.is_superuser)
 
         # First name do cadastro (admin do Django); só vai se estiver preenchido
         nome = (user.first_name or "").strip()
