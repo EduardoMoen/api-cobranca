@@ -167,9 +167,13 @@ STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 
 EMAIL_HOST = 'email-ssl.com.br'
-EMAIL_PORT = 465
-EMAIL_USE_TLS = False
-EMAIL_USE_SSL = True
+# Porta 587 com STARTTLS (equivale a Port = 587 + EnableSsl = true do .NET SmtpClient).
+# EMAIL_USE_TLS e EMAIL_USE_SSL não podem ser True ao mesmo tempo.
+EMAIL_PORT = 587
+EMAIL_USE_TLS = True
+EMAIL_USE_SSL = False
+# Sem timeout, uma porta SMTP bloqueada prende a requisição até o gunicorn matar o worker
+EMAIL_TIMEOUT = 30
 
 EMAIL_HOST_USER = 'cobrancacps@cremovale.com.br'
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_PASSWORD")
