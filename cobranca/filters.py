@@ -1,4 +1,5 @@
 import django_filters
+from django.db.models import Q
 
 from cobranca.models import (
     TipoCobranca,
@@ -112,6 +113,8 @@ class DividaFilter(django_filters.FilterSet):
         field_name="codigoAluno",
         required=False,
     )
+    # Pesquisa da tela de dívida: código do aluno exato OU parte do nome do aluno
+    aluno = django_filters.CharFilter(method="filtrar_aluno", required=False)
     ano = django_filters.CharFilter(
         field_name="ano",
         required=False,
@@ -120,6 +123,16 @@ class DividaFilter(django_filters.FilterSet):
         field_name="entidade_id",
         required=False,
     )
+
+    def filtrar_aluno(self, queryset, name, value):
+        termo = (value or "").strip()
+        if not termo:
+            return queryset
+        filtro = Q(nomeAluno__icontains=termo)
+        # Só dígitos: também casa com o código do aluno (comparação exata)
+        if termo.isdigit():
+            filtro |= Q(codigoAluno=int(termo))
+        return queryset.filter(filtro)
 
 
 class AcordoFilter(django_filters.FilterSet):
