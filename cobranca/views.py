@@ -115,7 +115,8 @@ class EntidadeViewSet(ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        queryset = Entidade.objects.filter(escritorio_id=user.escritorio_id)
+        # Ordenado no servidor: a paginação (100 por página) já vem em ordem de nome
+        queryset = Entidade.objects.filter(escritorio_id=user.escritorio_id).order_by("nome", "id")
 
         return queryset
 
