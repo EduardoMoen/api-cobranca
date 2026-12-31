@@ -24,8 +24,10 @@ class ExternalApiError(Exception):
 logger = logging.getLogger(__name__)
 
 
-# Requisições simultâneas à API externa ao buscar as páginas restantes
-EXTERNAL_MAX_WORKERS = int(os.getenv("EXTERNAL_API_MAX_WORKERS", "8"))
+# Requisições simultâneas à API externa ao buscar as páginas restantes (1 = sequencial, evita WAF rate-limit)
+EXTERNAL_MAX_WORKERS = int(os.getenv("EXTERNAL_API_MAX_WORKERS", "1"))
+# Pausa (em segundos) entre requisições de página para evitar bloqueio por rate-limit (WAF)
+EXTERNAL_PAGE_DELAY = float(os.getenv("EXTERNAL_API_DELAY", "0.35"))
 EXTERNAL_TIMEOUT = int(os.getenv("EXTERNAL_API_TIMEOUT", "120"))
 EXTERNAL_RETRIES = 4
 # Registros por página pedidos à API externa (menos requisições que o padrão de 20)
@@ -104,6 +106,8 @@ def _recuperar_por_registro(url: str, indice: int, por_pagina: int, total_regist
     registros, perdidos = [], []
     inicio = indice * por_pagina
     for posicao in range(inicio, min(inicio + por_pagina, total_registros)):
+        if EXTERNAL_PAGE_DELAY > 0:
+            time.sleep(EXTERNAL_PAGE_DELAY)
         data, motivo = _get_page_detalhado(url, {**(extra_params or {}), "PageIndex": posicao, "PageSize": 1})
         if data is None:
             perdidos.append({"posicao": posicao + 1, "pagina": indice, "motivo": motivo})
@@ -138,6 +142,8 @@ def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE, extra_pa
             page_size,
             motivo,
         )
+        if EXTERNAL_PAGE_DELAY > 0:
+            time.sleep(EXTERNAL_PAGE_DELAY)
         primeira_padrao, motivo_padrao = _get_page_detalhado(url, params(PageIndex=0))
         if primeira_padrao is not None:
             primeira = primeira_padrao
@@ -162,16 +168,23 @@ def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE, extra_pa
     paginas = {pagina_inicial: list(primeira.get("result") or [])}
     restantes = list(range(pagina_inicial + 1, pagina_inicial + total_paginas))
 
-    # 1) Em paralelo
+    # 1) Sequencial (padrão, com pausa para evitar rate-limit) ou em paralelo se configurado
     falhas = {}
     if restantes:
-        with ThreadPoolExecutor(max_workers=max(1, EXTERNAL_MAX_WORKERS)) as executor:
-            resultados = list(
-                executor.map(
-                    lambda i: _get_page_detalhado(url, page_params(i)),
-                    restantes,
+        if EXTERNAL_MAX_WORKERS <= 1:
+            resultados = []
+            for i in restantes:
+                if EXTERNAL_PAGE_DELAY > 0:
+                    time.sleep(EXTERNAL_PAGE_DELAY)
+                resultados.append(_get_page_detalhado(url, page_params(i)))
+        else:
+            with ThreadPoolExecutor(max_workers=EXTERNAL_MAX_WORKERS) as executor:
+                resultados = list(
+                    executor.map(
+                        lambda i: _get_page_detalhado(url, page_params(i)),
+                        restantes,
+                    )
                 )
-            )
         for indice, (data, motivo) in zip(restantes, resultados):
             if data is None:
                 falhas[indice] = motivo
@@ -180,6 +193,8 @@ def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE, extra_pa
 
     # 2) De novo, uma de cada vez
     for indice in list(falhas):
+        if EXTERNAL_PAGE_DELAY > 0:
+            time.sleep(EXTERNAL_PAGE_DELAY)
         data, motivo = _get_page_detalhado(url, page_params(indice))
         if data is None:
             falhas[indice] = motivo

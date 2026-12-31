@@ -641,3 +641,33 @@ class SecurityAndBusinessRulesTests(APITestCase):
         res_default = self.client.get(reverse("cobranca:carta", args=[self.resp_a.id]))
         self.assertEqual(res_default.status_code, status.HTTP_200_OK)
         self.assertTrue(res_default.content.startswith(b"%PDF"))
+
+    def test_buscar_todas_paginas_sequencial_com_delay(self):
+        from cobranca import services
+
+        respostas = {
+            0: {"result": [{"id": 1}], "currentPage": 0, "totalPages": 3, "totalRecords": 3, "totalItemByPage": 1},
+            1: {"result": [{"id": 2}], "currentPage": 1, "totalPages": 3, "totalRecords": 3, "totalItemByPage": 1},
+            2: {"result": [{"id": 3}], "currentPage": 2, "totalPages": 3, "totalRecords": 3, "totalItemByPage": 1},
+        }
+        chamadas = []
+
+        def fake_get(url, params):
+            chamadas.append(params["PageIndex"])
+            return respostas[params["PageIndex"]], None
+
+        with (
+            patch.object(services, "EXTERNAL_MAX_WORKERS", 1),
+            patch.object(services, "EXTERNAL_PAGE_DELAY", 0.35),
+            patch.object(services, "_get_page_detalhado", side_effect=fake_get),
+            patch("cobranca.services.time.sleep") as mock_sleep,
+        ):
+            dados = services.buscar_todas_paginas("https://exemplo.local/api", page_size=1)
+
+        self.assertEqual(chamadas, [0, 1, 2])
+        self.assertEqual(mock_sleep.call_count, 2)
+        mock_sleep.assert_called_with(0.35)
+        self.assertEqual(dados["result"], [{"id": 1}, {"id": 2}, {"id": 3}])
+        self.assertEqual(dados["totalPages"], 3)
+        self.assertEqual(dados["totalRecords"], 3)
+        self.assertEqual(dados["nao_obtidos"], [])
