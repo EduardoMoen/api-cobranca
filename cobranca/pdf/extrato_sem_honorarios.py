@@ -33,8 +33,8 @@ COLOR_GRID = colors.HexColor("#E2E8F0")
 COLOR_TEXT = colors.HexColor("#1A2332")
 COLOR_MUTED = colors.HexColor("#5A6778")
 
-COL_WIDTHS = [88, 38, 54, 70, 76, 66, 76, 72, 36, 72, 36, 93]  # soma = 777 pt
-CONTENT_WIDTH = sum(COL_WIDTHS)
+COL_WIDTHS_SEM_HON = [88, 38, 54, 70, 76, 66, 76, 72, 36, 72, 36, 93]  # soma = 777 pt
+COL_WIDTHS_COM_HON = [78, 34, 48, 64, 70, 60, 70, 64, 34, 64, 34, 72, 85]  # soma = 777 pt
 
 
 def _formatar_moeda(valor) -> str:
@@ -59,7 +59,13 @@ def _total_sem_honorarios(divida) -> Decimal:
     )
 
 
-def _desenhar_pagina(canvas, doc, endereco: str, fone: str, data_emissao: str):
+def _total_com_honorarios(divida) -> Decimal:
+    if getattr(divida, "valorTotal", None) is not None:
+        return Decimal(divida.valorTotal)
+    return _total_sem_honorarios(divida) + Decimal(getattr(divida, "valorHonorarios", None) or 0)
+
+
+def _desenhar_pagina(canvas, doc, endereco: str, fone: str, data_emissao: str, subtitulo: str):
     canvas.saveState()
     width, height = doc.pagesize
 
@@ -91,7 +97,7 @@ def _desenhar_pagina(canvas, doc, endereco: str, fone: str, data_emissao: str):
 
     canvas.setFillColor(COLOR_PRIMARY)
     canvas.setFont("Helvetica-Bold", 11)
-    canvas.drawString(texto_x, height - 58, "Extrato de Débitos  ·  Sem Honorários")
+    canvas.drawString(texto_x, height - 58, subtitulo)
 
     # Data de emissão à direita
     canvas.setFillColor(COLOR_MUTED)
@@ -196,7 +202,12 @@ def _montar_card_resumo(
     return card
 
 
-def _montar_faixa_total(styles, total_valor_final: Decimal, total_original: Decimal):
+def _montar_faixa_total(
+    styles,
+    total_valor_final: Decimal,
+    total_original: Decimal,
+    incluir_honorarios: bool,
+):
     label_style = ParagraphStyle(
         "SummaryLabel",
         parent=styles["Normal"],
@@ -225,16 +236,21 @@ def _montar_faixa_total(styles, total_valor_final: Decimal, total_original: Deci
         alignment=TA_RIGHT,
     )
 
-    nota = (
-        f"Valor original somado: <b>{escape(_formatar_moeda(total_original))}</b>  ·  "
-        f"Demonstrativo emitido sem inclusão de honorários."
-    )
+    if incluir_honorarios:
+        nota = f"Valor original somado: <b>{escape(_formatar_moeda(total_original))}</b>."
+        rotulo_total = "TOTAL GERAL"
+    else:
+        nota = (
+            f"Valor original somado: <b>{escape(_formatar_moeda(total_original))}</b>  ·  "
+            f"Demonstrativo emitido sem inclusão de honorários."
+        )
+        rotulo_total = "TOTAL GERAL (SEM HONORÁRIOS)"
 
     band = Table(
         [
             [
                 Paragraph(nota, label_style),
-                Paragraph("TOTAL GERAL (SEM HONORÁRIOS)", total_label_style),
+                Paragraph(rotulo_total, total_label_style),
                 Paragraph(escape(_formatar_moeda(total_valor_final)), total_value_style),
             ]
         ],
@@ -256,8 +272,19 @@ def _montar_faixa_total(styles, total_valor_final: Decimal, total_original: Deci
     return band
 
 
-def gerar_extrato_sem_honorarios_pdf(responsavel, dividas) -> BytesIO:
+def _gerar_extrato_pdf(responsavel, dividas, incluir_honorarios: bool) -> BytesIO:
     dividas = list(dividas)
+    subtitulo = (
+        "Extrato de Débitos"
+        if incluir_honorarios
+        else "Extrato de Débitos  ·  Sem Honorários"
+    )
+    doc_title = (
+        f"Extrato - {responsavel.nome}"
+        if incluir_honorarios
+        else f"Extrato sem honorários - {responsavel.nome}"
+    )
+
     buffer = BytesIO()
     doc = SimpleDocTemplate(
         buffer,
@@ -266,7 +293,7 @@ def gerar_extrato_sem_honorarios_pdf(responsavel, dividas) -> BytesIO:
         rightMargin=32,
         topMargin=92,
         bottomMargin=48,
-        title=f"Extrato sem honorários - {responsavel.nome}",
+        title=doc_title,
     )
     styles = getSampleStyleSheet()
     elements = []
@@ -275,7 +302,9 @@ def gerar_extrato_sem_honorarios_pdf(responsavel, dividas) -> BytesIO:
 
     if not dividas:
         elements.append(Paragraph("Nenhuma dívida encontrada.", styles["Normal"]))
-        draw_empty = lambda c, d: _desenhar_pagina(c, d, DEFAULT_ENDERECO, DEFAULT_FONE, hoje_str)
+        draw_empty = lambda c, d: _desenhar_pagina(
+            c, d, DEFAULT_ENDERECO, DEFAULT_FONE, hoje_str, subtitulo
+        )
         doc.build(elements, onFirstPage=draw_empty, onLaterPages=draw_empty)
         buffer.seek(0)
         return buffer
@@ -283,7 +312,9 @@ def gerar_extrato_sem_honorarios_pdf(responsavel, dividas) -> BytesIO:
     escritorio = dividas[0].entidade.escritorio
     endereco = (escritorio.endereco or DEFAULT_ENDERECO) if escritorio else DEFAULT_ENDERECO
     fone = (escritorio.fone or DEFAULT_FONE) if escritorio else DEFAULT_FONE
-    draw_page = lambda canvas, d: _desenhar_pagina(canvas, d, endereco, fone, hoje_str)
+    draw_page = lambda canvas, d: _desenhar_pagina(
+        canvas, d, endereco, fone, hoje_str, subtitulo
+    )
 
     dividas_por_aluno = defaultdict(list)
     for divida in dividas:
@@ -291,6 +322,9 @@ def gerar_extrato_sem_honorarios_pdf(responsavel, dividas) -> BytesIO:
 
     total_alunos = len(dividas_por_aluno)
     contador = 0
+
+    col_widths = COL_WIDTHS_COM_HON if incluir_honorarios else COL_WIDTHS_SEM_HON
+    last_col_idx = len(col_widths) - 1
 
     for nome_aluno, lista_dividas in dividas_por_aluno.items():
         contador += 1
@@ -315,27 +349,29 @@ def gerar_extrato_sem_honorarios_pdf(responsavel, dividas) -> BytesIO:
         )
         elements.append(Spacer(1, 14))
 
-        data = [
-            [
-                "Docto",
-                "Ano",
-                "Parcela",
-                "Vencimento",
-                "Valor",
-                "Índice",
-                "Corrigido",
-                "Multa",
-                "%",
-                "Juros",
-                "%",
-                "Total",
-            ]
+        header = [
+            "Docto",
+            "Ano",
+            "Parcela",
+            "Vencimento",
+            "Valor",
+            "Índice",
+            "Corrigido",
+            "Multa",
+            "%",
+            "Juros",
+            "%",
         ]
+        if incluir_honorarios:
+            header.append("Honorários")
+        header.append("Total")
+        data = [header]
 
         total_valor = Decimal("0")
         total_corrigido = Decimal("0")
         total_multa = Decimal("0")
         total_juros = Decimal("0")
+        total_honorarios = Decimal("0")
         total_final = Decimal("0")
 
         for divida in lista_dividas:
@@ -343,12 +379,18 @@ def gerar_extrato_sem_honorarios_pdf(responsavel, dividas) -> BytesIO:
             valor_corr = Decimal(divida.valorCorrigido or 0)
             valor_multa = Decimal(divida.valorMultaJw or 0)
             valor_juros = Decimal(divida.valorJuroJw or 0)
-            valor_total = _total_sem_honorarios(divida)
+            valor_hon = Decimal(getattr(divida, "valorHonorarios", None) or 0)
+            valor_total = (
+                _total_com_honorarios(divida)
+                if incluir_honorarios
+                else _total_sem_honorarios(divida)
+            )
 
             total_valor += valor_orig
             total_corrigido += valor_corr
             total_multa += valor_multa
             total_juros += valor_juros
+            total_honorarios += valor_hon
             total_final += valor_total
 
             indice_str = f"{divida.indiceInicial:.6f}" if divida.indiceInicial is not None else "—"
@@ -356,75 +398,77 @@ def gerar_extrato_sem_honorarios_pdf(responsavel, dividas) -> BytesIO:
             perc_juros_str = f"{divida.percentualJuros:.1f}%" if divida.percentualJuros is not None else "—"
             vencimento_str = divida.dataVencimento.strftime("%d/%m/%Y") if divida.dataVencimento else "—"
 
-            data.append(
-                [
-                    str(divida.numeroCobranca or "—"),
-                    str(divida.anoInicioCorrecao) if divida.anoInicioCorrecao is not None else "—",
-                    str(divida.parcela or "—"),
-                    vencimento_str,
-                    _formatar_moeda(divida.valorCobranca),
-                    indice_str,
-                    _formatar_moeda(divida.valorCorrigido),
-                    _formatar_moeda(divida.valorMultaJw),
-                    perc_multa_str,
-                    _formatar_moeda(divida.valorJuroJw),
-                    perc_juros_str,
-                    _formatar_moeda(valor_total),
-                ]
-            )
-
-        data.append(
-            [
-                "TOTAIS",
-                "",
-                "",
-                "",
-                _formatar_moeda(total_valor),
-                "",
-                _formatar_moeda(total_corrigido),
-                _formatar_moeda(total_multa),
-                "",
-                _formatar_moeda(total_juros),
-                "",
-                _formatar_moeda(total_final),
+            row = [
+                str(divida.numeroCobranca or "—"),
+                str(divida.anoInicioCorrecao) if divida.anoInicioCorrecao is not None else "—",
+                str(divida.parcela or "—"),
+                vencimento_str,
+                _formatar_moeda(divida.valorCobranca),
+                indice_str,
+                _formatar_moeda(divida.valorCorrigido),
+                _formatar_moeda(divida.valorMultaJw),
+                perc_multa_str,
+                _formatar_moeda(divida.valorJuroJw),
+                perc_juros_str,
             ]
-        )
+            if incluir_honorarios:
+                row.append(_formatar_moeda(getattr(divida, "valorHonorarios", None)))
+            row.append(_formatar_moeda(valor_total))
+            data.append(row)
+
+        totals_row = [
+            "TOTAIS",
+            "",
+            "",
+            "",
+            _formatar_moeda(total_valor),
+            "",
+            _formatar_moeda(total_corrigido),
+            _formatar_moeda(total_multa),
+            "",
+            _formatar_moeda(total_juros),
+            "",
+        ]
+        if incluir_honorarios:
+            totals_row.append(_formatar_moeda(total_honorarios))
+        totals_row.append(_formatar_moeda(total_final))
+        data.append(totals_row)
 
         last_row = len(data) - 1
-        table = Table(data, colWidths=COL_WIDTHS, repeatRows=1)
+        table = Table(data, colWidths=col_widths, repeatRows=1)
 
         style_cmds = [
             # Cabeçalho
             ("BACKGROUND", (0, 0), (-1, 0), COLOR_PRIMARY),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE", (0, 0), (-1, 0), 8.2),
+            ("FONTSIZE", (0, 0), (-1, 0), 8.2 if not incluir_honorarios else 7.9),
             ("TOPPADDING", (0, 0), (-1, 0), 7),
             ("BOTTOMPADDING", (0, 0), (-1, 0), 7),
             # Corpo
             ("FONTNAME", (0, 1), (-1, last_row - 1), "Helvetica"),
-            ("FONTSIZE", (0, 1), (-1, last_row - 1), 8),
+            ("FONTSIZE", (0, 1), (-1, last_row - 1), 8 if not incluir_honorarios else 7.6),
             ("TEXTCOLOR", (0, 1), (-1, -1), COLOR_TEXT),
             ("TOPPADDING", (0, 1), (-1, last_row - 1), 5.5),
             ("BOTTOMPADDING", (0, 1), (-1, last_row - 1), 5.5),
             # Alinhamento: texto à esquerda, datas/ano/parcela/% ao centro, valores à direita
             ("ALIGN", (0, 0), (0, -1), "LEFT"),
             ("ALIGN", (1, 0), (3, -1), "CENTER"),
-            ("ALIGN", (4, 0), (11, -1), "RIGHT"),
+            ("ALIGN", (4, 0), (last_col_idx, -1), "RIGHT"),
             ("ALIGN", (8, 0), (8, -1), "CENTER"),
             ("ALIGN", (10, 0), (10, -1), "CENTER"),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             # Bordas sutis horizontais
             ("LINEBELOW", (0, 1), (-1, last_row - 1), 0.45, COLOR_GRID),
             ("BOX", (0, 0), (-1, -1), 0.75, COLOR_BORDER),
-            ("LEFTPADDING", (0, 0), (-1, -1), 6),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5 if incluir_honorarios else 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5 if incluir_honorarios else 6),
             # Linha de totais
             ("BACKGROUND", (0, last_row), (-1, last_row), COLOR_PRIMARY_LIGHT),
             ("FONTNAME", (0, last_row), (-1, last_row), "Helvetica-Bold"),
-            ("FONTSIZE", (0, last_row), (-1, last_row), 8.2),
+            ("FONTSIZE", (0, last_row), (-1, last_row), 8.2 if not incluir_honorarios else 7.8),
             ("TEXTCOLOR", (0, last_row), (0, last_row), COLOR_PRIMARY),
-            ("TEXTCOLOR", (11, last_row), (11, last_row), COLOR_PRIMARY),
+            ("TEXTCOLOR", (last_col_idx, last_row), (last_col_idx, last_row), COLOR_PRIMARY),
             ("LINEABOVE", (0, last_row), (-1, last_row), 1.1, COLOR_PRIMARY),
             ("TOPPADDING", (0, last_row), (-1, last_row), 7),
             ("BOTTOMPADDING", (0, last_row), (-1, last_row), 7),
@@ -439,7 +483,14 @@ def gerar_extrato_sem_honorarios_pdf(responsavel, dividas) -> BytesIO:
         elements.append(table)
 
         elements.append(Spacer(1, 14))
-        elements.append(_montar_faixa_total(styles, total_final, total_valor))
+        elements.append(
+            _montar_faixa_total(
+                styles,
+                total_valor_final=total_final,
+                total_original=total_valor,
+                incluir_honorarios=incluir_honorarios,
+            )
+        )
 
         if contador < total_alunos:
             elements.append(PageBreak())
@@ -447,3 +498,7 @@ def gerar_extrato_sem_honorarios_pdf(responsavel, dividas) -> BytesIO:
     doc.build(elements, onFirstPage=draw_page, onLaterPages=draw_page)
     buffer.seek(0)
     return buffer
+
+
+def gerar_extrato_sem_honorarios_pdf(responsavel, dividas) -> BytesIO:
+    return _gerar_extrato_pdf(responsavel, dividas, incluir_honorarios=False)
