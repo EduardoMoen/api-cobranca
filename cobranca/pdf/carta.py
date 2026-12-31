@@ -19,6 +19,11 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from cobranca.pdf.template_carta import (
+    montar_contexto_carta,
+    renderizar_paragrafos_template,
+)
+
 LOGO_PATH = Path(__file__).resolve().parent / "logo" / "logo_carta.jpeg"
 DEFAULT_ENDERECO = "Rua Barbosa da Cunha, 386 - Guanabara, Campinas / SP - CEP. 13.073-320"
 DEFAULT_FONE = "Fone: (0XX19) 3232-5767"
@@ -110,7 +115,14 @@ def _desenhar_pagina_carta(canvas, doc, endereco: str, fone: str, data_extenso: 
     canvas.restoreState()
 
 
-def _montar_elementos_carta(styles, responsavel, nome_aluno: str, lista_dividas):
+def _montar_elementos_carta(
+    styles,
+    responsavel,
+    nome_aluno: str,
+    lista_dividas,
+    template_texto: str | None = None,
+    hoje=None,
+):
     label_style = ParagraphStyle(
         "CartaLabel",
         parent=styles["Normal"],
@@ -219,6 +231,39 @@ def _montar_elementos_carta(styles, responsavel, nome_aluno: str, lista_dividas)
         )
     )
 
+    if template_texto is not None:
+        contexto = montar_contexto_carta(
+            responsavel,
+            nome_aluno,
+            lista_dividas,
+            hoje or timezone.localdate(),
+        )
+        paragrafos = renderizar_paragrafos_template(template_texto, contexto)
+        corpo_elements = []
+        for idx, paragrafo in enumerate(paragrafos):
+            if idx > 0:
+                corpo_elements.append(Spacer(1, 14))
+            html = escape(paragrafo).replace("\n", "<br/>")
+            corpo_elements.append(Paragraph(html, body_style))
+
+        return [
+            Spacer(1, 8),
+            card,
+            Spacer(1, 28),
+            *corpo_elements,
+            Spacer(1, 56),
+            Paragraph("Atenciosamente,", body_style),
+            Spacer(1, 44),
+            Table(
+                [[""]],
+                colWidths=[220],
+                hAlign="LEFT",
+                style=TableStyle([("LINEABOVE", (0, 0), (0, 0), 0.75, COLOR_BORDER)]),
+            ),
+            Spacer(1, 4),
+            Paragraph("Cremovale Cobranças e Serviços Ltda", assinatura_nome),
+        ]
+
     texto1 = (
         f"Pela presente comunicamos V.Sa. que, encontra-se em aberto o pagamento da(s) "
         f"mensalidade(s) de seu filho(a) matriculado(a) no(a) <b>{escape(nome_escola)}</b>{escape(trecho_ano)}, "
@@ -289,7 +334,7 @@ def _montar_elementos_carta(styles, responsavel, nome_aluno: str, lista_dividas)
     ]
 
 
-def gerar_carta_pdf(responsavel, dividas) -> BytesIO:
+def gerar_carta_pdf(responsavel, dividas, template_texto: str | None = None) -> BytesIO:
     dividas = list(dividas)
     buffer = BytesIO()
     doc = SimpleDocTemplate(
@@ -304,7 +349,8 @@ def gerar_carta_pdf(responsavel, dividas) -> BytesIO:
     styles = getSampleStyleSheet()
     elements = []
 
-    hoje_str = timezone.localdate().strftime("%d/%m/%Y")
+    hoje = timezone.localdate()
+    hoje_str = hoje.strftime("%d/%m/%Y")
     data_extenso = f"Campinas, {hoje_str}"
 
     if not dividas:
@@ -335,7 +381,16 @@ def gerar_carta_pdf(responsavel, dividas) -> BytesIO:
         if not lista_dividas:
             continue
 
-        elements.extend(_montar_elementos_carta(styles, responsavel, nome_aluno, lista_dividas))
+        elements.extend(
+            _montar_elementos_carta(
+                styles,
+                responsavel,
+                nome_aluno,
+                lista_dividas,
+                template_texto=template_texto,
+                hoje=hoje,
+            )
+        )
         if contador < total_alunos:
             elements.append(PageBreak())
 

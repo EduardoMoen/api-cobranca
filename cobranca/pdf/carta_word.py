@@ -8,6 +8,11 @@ from docx import Document
 from docx.enum.text import WD_PARAGRAPH_ALIGNMENT
 from docx.shared import Inches, Mm, Pt
 
+from cobranca.pdf.template_carta import (
+    montar_contexto_carta,
+    renderizar_paragrafos_template,
+)
+
 LOGO_PATH = Path(__file__).resolve().parent / "logo" / "logo_carta.jpeg"
 DEFAULT_ENDERECO = "Rua Barbosa da Cunha, 386 - Guanabara, Campinas / SP - CEP. 13.073-320"
 DEFAULT_FONE = "Fone: (0XX19) 3232-5767"
@@ -20,7 +25,7 @@ def _formatar_endereco(responsavel):
     return linha1, linha2
 
 
-def gerar_carta_word(responsavel, dividas):
+def gerar_carta_word(responsavel, dividas, template_texto: str | None = None):
     dividas = list(dividas)
     document = Document()
 
@@ -102,35 +107,42 @@ def gerar_carta_word(responsavel, dividas):
 
         document.add_paragraph()
 
-        p = document.add_paragraph(texto1)
-        p.alignment = WD_PARAGRAPH_ALIGNMENT.JUSTIFY
+        if template_texto is not None:
+            contexto = montar_contexto_carta(responsavel, nome_aluno, lista_dividas, hoje)
+            for paragrafo in renderizar_paragrafos_template(template_texto, contexto):
+                p = document.add_paragraph(paragrafo)
+                p.alignment = WD_PARAGRAPH_ALIGNMENT.JUSTIFY
+                document.add_paragraph()
+        else:
+            p = document.add_paragraph(texto1)
+            p.alignment = WD_PARAGRAPH_ALIGNMENT.JUSTIFY
 
-        document.add_paragraph()
+            document.add_paragraph()
 
-        boletos = "  ; ".join(
-            f"{d.numeroCobranca}-{d.dataVencimento.month}-{d.dataVencimento.year}"
-            if d.dataVencimento
-            else f"{d.numeroCobranca}"
-            for d in lista_dividas
-        )
-        document.add_paragraph(boletos)
+            boletos = "  ; ".join(
+                f"{d.numeroCobranca}-{d.dataVencimento.month}-{d.dataVencimento.year}"
+                if d.dataVencimento
+                else f"{d.numeroCobranca}"
+                for d in lista_dividas
+            )
+            document.add_paragraph(boletos)
 
-        document.add_paragraph()
+            document.add_paragraph()
 
-        p = document.add_paragraph(texto2)
-        p.alignment = WD_PARAGRAPH_ALIGNMENT.JUSTIFY
+            p = document.add_paragraph(texto2)
+            p.alignment = WD_PARAGRAPH_ALIGNMENT.JUSTIFY
 
-        document.add_paragraph()
+            document.add_paragraph()
 
-        p = document.add_paragraph(texto3)
-        p.alignment = WD_PARAGRAPH_ALIGNMENT.JUSTIFY
+            p = document.add_paragraph(texto3)
+            p.alignment = WD_PARAGRAPH_ALIGNMENT.JUSTIFY
 
-        document.add_paragraph()
+            document.add_paragraph()
 
-        p = document.add_paragraph(texto4)
-        p.alignment = WD_PARAGRAPH_ALIGNMENT.JUSTIFY
+            p = document.add_paragraph(texto4)
+            p.alignment = WD_PARAGRAPH_ALIGNMENT.JUSTIFY
 
-        document.add_paragraph()
+            document.add_paragraph()
         document.add_paragraph("Atenciosamente,")
         document.add_paragraph()
         document.add_paragraph("Cremovale Cobranças e Serviços Ltda")

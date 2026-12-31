@@ -3,6 +3,7 @@ from rest_framework import routers
 from cobranca.views import (
     BancoViewSet,
     TipoCobrancaViewSet,
+    TemplateCartaViewSet,
     EscritorioViewSet,
     PosicaoChequeViewSet,
     EntidadeViewSet,
@@ -52,6 +53,7 @@ router.register("acordos", AcordoViewSet, basename="acordos"),
 router.register("acordoparcelas", AcordoParcelaViewSet, basename="acordoparcelas"),
 router.register("dividas", DividaViewSet, basename="dividas"),
 router.register("indices", IndiceViewSet, basename="indices"),
+router.register("templates-carta", TemplateCartaViewSet, basename="templates-carta"),
 
 urlpatterns = router.urls + [
     path("importar-boletosApi/", ImportBoletosView.as_view(), name="importar-boletosApi"),

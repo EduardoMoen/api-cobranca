@@ -13,6 +13,7 @@ from cobranca.models import (
     Entidade,
     Responsavel,
     Indice,
+    TemplateCarta,
 )
 
 
@@ -120,6 +121,12 @@ class IndiceFilter(django_filters.FilterSet):
     class Meta:
         model = Indice
         fields = ["ano", "mes"]
+
+
+class TemplateCartaFilter(BaseNomeFilter):
+    class Meta:
+        model = TemplateCarta
+        fields = ["nome"]
 
 
 class DividaFilter(django_filters.FilterSet):

@@ -14,7 +14,7 @@ from cobranca.pdf.carta import (
 )
 
 
-def carta_por_entidade(dividas) -> BytesIO:
+def carta_por_entidade(dividas, template_texto: str | None = None) -> BytesIO:
     dividas = list(dividas)
     buffer = BytesIO()
     doc = SimpleDocTemplate(
@@ -29,7 +29,8 @@ def carta_por_entidade(dividas) -> BytesIO:
     styles = getSampleStyleSheet()
     elements = []
 
-    hoje_str = timezone.localdate().strftime("%d/%m/%Y")
+    hoje = timezone.localdate()
+    hoje_str = hoje.strftime("%d/%m/%Y")
     data_extenso = f"Campinas, {hoje_str}"
 
     if not dividas:
@@ -70,7 +71,14 @@ def carta_por_entidade(dividas) -> BytesIO:
                 continue
 
             elements.extend(
-                _montar_elementos_carta(styles, responsavel, nome_aluno, lista_dividas)
+                _montar_elementos_carta(
+                    styles,
+                    responsavel,
+                    nome_aluno,
+                    lista_dividas,
+                    template_texto=template_texto,
+                    hoje=hoje,
+                )
             )
             if contador_aluno < total_alunos:
                 elements.append(PageBreak())

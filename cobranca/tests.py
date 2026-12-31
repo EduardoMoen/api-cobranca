@@ -19,6 +19,7 @@ from cobranca.models import (
     Indice,
     PosicaoCheque,
     Responsavel,
+    TemplateCarta,
     TipoCobranca,
     Usuario,
 )
@@ -577,3 +578,66 @@ class SecurityAndBusinessRulesTests(APITestCase):
         self.assertNotIn("FLG-PAGO-GT0", numeros_dev)
         for idx in range(1, 5):
             self.assertNotIn(f"FLG-{idx}", numeros_dev)
+
+    def test_template_carta_crud_isolation_and_rendering(self):
+        from io import BytesIO
+        from docx import Document
+
+        self.client.force_authenticate(user=self.user_a)
+        list_url = reverse("cobranca:templates-carta-list")
+
+        # Cria template para escritório A
+        create_res = self.client.post(
+            list_url,
+            {
+                "nome": "1º Aviso Amigável",
+                "texto": "Olá {{responsavel_nome}}, aluno {{aluno_nome}}.\n\nBoletos: {{boletos}}.",
+            },
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        template_a_id = create_res.data["id"]
+
+        # Template criado no escritório B não aparece nem pode ser acessado pelo A
+        template_b = TemplateCarta.objects.create(
+            nome="Template B", texto="Texto B", escritorio=self.escritorio_b
+        )
+        items_a = self.client.get(list_url).data["results"]
+        self.assertEqual([i["id"] for i in items_a], [template_a_id])
+        self.assertEqual(
+            self.client.get(reverse("cobranca:templates-carta-detail", args=[template_b.id])).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+        # Carta PDF e Word com template A
+        self.divida_a.nomeAluno = "Lucas Teste"
+        self.divida_a.save()
+
+        pdf_res = self.client.get(
+            reverse("cobranca:carta", args=[self.resp_a.id]),
+            {"template_id": template_a_id},
+        )
+        self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(pdf_res.content.startswith(b"%PDF"))
+
+        docx_res = self.client.get(
+            reverse("cobranca:carta-word", args=[self.resp_a.id]),
+            {"template_id": template_a_id},
+        )
+        self.assertEqual(docx_res.status_code, status.HTTP_200_OK)
+        doc = Document(BytesIO(docx_res.content))
+        texto_gerado = "\n".join(p.text for p in doc.paragraphs)
+        self.assertIn("Olá Resp A, aluno Lucas Teste.", texto_gerado)
+        self.assertIn("Boletos: DIV-A-1.", texto_gerado)
+
+        # Template de outro escritório -> 404
+        res_other = self.client.get(
+            reverse("cobranca:carta", args=[self.resp_a.id]),
+            {"template_id": str(template_b.id)},
+        )
+        self.assertEqual(res_other.status_code, status.HTTP_404_NOT_FOUND)
+
+        # Sem template_id continua funcionando com texto padrão
+        res_default = self.client.get(reverse("cobranca:carta", args=[self.resp_a.id]))
+        self.assertEqual(res_default.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_default.content.startswith(b"%PDF"))

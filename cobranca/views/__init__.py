@@ -19,6 +19,7 @@ from cobranca.views.cadastros import (
     PosicaoChequeViewSet,
     PosicaoContratoViewSet,
     ResponsavelViewSet,
+    TemplateCartaViewSet,
     TipoCobrancaViewSet,
 )
 from cobranca.views.dividas import DividaViewSet
@@ -64,6 +65,7 @@ __all__ = [
     "AndamentoViewSet",
     "AlineaViewSet",
     "IndiceViewSet",
+    "TemplateCartaViewSet",
     "DividaViewSet",
     "AcordoViewSet",
     "AcordoParcelaViewSet",

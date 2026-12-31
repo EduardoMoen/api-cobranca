@@ -25,6 +25,7 @@ from cobranca.models import (
     ResponsavelImportacao,
     Indice,
     Usuario,
+    TemplateCarta,
 )
 
 
@@ -644,3 +645,10 @@ class IndiceSerializer(serializers.ModelSerializer):
     class Meta:
         model = Indice
         fields = "__all__"
+
+
+class TemplateCartaSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TemplateCarta
+        fields = "__all__"
+        extra_kwargs = {"escritorio": {"read_only": True}}

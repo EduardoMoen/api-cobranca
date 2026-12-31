@@ -14,6 +14,7 @@ from cobranca.filters import (
     PosicaoChequeFilter,
     PosicaoContratoFilter,
     ResponsavelFilter,
+    TemplateCartaFilter,
     TipoCobrancaFilter,
 )
 from cobranca.models import (
@@ -28,6 +29,7 @@ from cobranca.models import (
     PosicaoCheque,
     PosicaoContrato,
     Responsavel,
+    TemplateCarta,
     TipoCobranca,
 )
 from cobranca.permissions import IsSuperUser, IsSuperUserOrReadOnly
@@ -45,6 +47,7 @@ from cobranca.serializers import (
     PosicaoContratoSerializer,
     ResponsavelListSerializer,
     ResponsavelSerializer,
+    TemplateCartaSerializer,
     TipoCobrancaSerializer,
 )
 
@@ -235,3 +238,15 @@ class IndiceViewSet(ModelViewSet):
     serializer_class = IndiceSerializer
     filterset_class = IndiceFilter
     permission_classes = [IsSuperUserOrReadOnly]
+
+
+class TemplateCartaViewSet(EscritorioScopedMixin, ModelViewSet):
+    serializer_class = TemplateCartaSerializer
+    filterset_class = TemplateCartaFilter
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return TemplateCarta.objects.none()
+        return TemplateCarta.objects.filter(
+            escritorio_id=self.request.user.escritorio_id
+        ).order_by("nome", "id")

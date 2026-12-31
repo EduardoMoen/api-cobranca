@@ -16,7 +16,7 @@ from cobranca.models import (
     Andamento,
     PosicaoCheque,
     PosicaoContrato,
-    Banco, Acordo, AcordoParcela, Baixa
+    Banco, Acordo, AcordoParcela, Baixa, TemplateCarta
 )
 
 
@@ -118,3 +118,10 @@ class AcordoParcelaAdmin(admin.ModelAdmin):
 @admin.register(Baixa)
 class BaixaAdmin(admin.ModelAdmin):
     list_display = ["parcela", "divida", "valor", "criado_em"]
+
+
+@admin.register(TemplateCarta)
+class TemplateCartaAdmin(admin.ModelAdmin):
+    list_display = ("id", "nome", "escritorio", "atualizado_em")
+    list_filter = ["escritorio"]
+    search_fields = ["nome"]

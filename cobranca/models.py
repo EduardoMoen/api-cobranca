@@ -425,3 +425,22 @@ class Baixa(models.Model):
 
     def __str__(self):
         return f"{self.valor} - {self.criado_em}"
+
+
+class TemplateCarta(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    nome = models.CharField(max_length=255)
+    texto = models.TextField()
+    escritorio = models.ForeignKey(
+        Escritorio,
+        on_delete=models.PROTECT,
+        related_name="templates_carta",
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("nome", "id")
+
+    def __str__(self):
+        return f"{self.nome}"
