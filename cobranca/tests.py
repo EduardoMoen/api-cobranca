@@ -333,3 +333,63 @@ class SecurityAndBusinessRulesTests(APITestCase):
         )
         self.assertEqual(res_inc.status_code, status.HTTP_200_OK)
         self.assertTrue(res_inc.content.startswith(b"%PDF"))
+
+    def test_valor_acao_property_serializer_calc_baixa_acordo_and_pdfs(self):
+        # 1) Property valor_efetivo
+        self.assertEqual(self.divida_a.valor_efetivo, Decimal("100.00"))
+        self.divida_a.statusValorAcao = True
+        self.divida_a.valorCobrancaAcao = None
+        self.assertEqual(self.divida_a.valor_efetivo, Decimal("100.00"))
+        self.divida_a.valorCobrancaAcao = Decimal("500.00")
+        self.assertEqual(self.divida_a.valor_efetivo, Decimal("500.00"))
+        self.divida_a.save()
+
+        # 2) Validação no serializer: statusValorAcao=True sem valorCobrancaAcao -> 400
+        self.client.force_authenticate(user=self.user_a)
+        detail_url = reverse("cobranca:dividas-detail", args=[self.divida_a.id])
+        bad_patch = self.client.patch(
+            detail_url,
+            {"statusValorAcao": True, "valorCobrancaAcao": None},
+            format="json",
+        )
+        self.assertEqual(bad_patch.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("valorCobrancaAcao", bad_patch.data)
+
+        # 3) Calculado usa valorCobrancaAcao (500.00 -> corrigido 1000.00, multa 2% = 10.00)
+        Indice.objects.create(ano=2025, mes=1, indice=Decimal("1.00000000"))
+        Indice.objects.create(ano=2026, mes=12, indice=Decimal("2.00000000"))
+        resp_calc = self.client.post(f"/api/dividas/{self.resp_a.id}/calculado/10/")
+        self.assertEqual(resp_calc.status_code, status.HTTP_200_OK)
+        self.divida_a.refresh_from_db()
+        self.assertEqual(self.divida_a.valorCorrigido, Decimal("1000.00"))
+        self.assertEqual(self.divida_a.valorMultaJw, Decimal("10.00"))
+
+        # 4) Baixa de parcela respeita o saldo de valorCobrancaAcao (60.00 em vez de 100.00)
+        self.divida_b.valorCobrancaAcao = Decimal("60.00")
+        self.divida_b.statusValorAcao = True
+        self.divida_b.save()
+        self.client.force_authenticate(user=self.user_b)
+        with patch("cobranca.services.enviar_baixa_api", return_value={"ok": True}):
+            resp_baixa = self.client.post(
+                reverse("cobranca:baixar-parcela"),
+                {"parcela_id": str(self.parcela_b.id)},
+                format="json",
+            )
+        self.assertEqual(resp_baixa.status_code, status.HTTP_200_OK)
+        baixa = Baixa.objects.get(parcela=self.parcela_b)
+        self.assertEqual(baixa.valor, Decimal("60.00"))
+
+        # 5) Acordo detalhe retorna valorCobrancaAcao e statusValorAcao
+        acordo_detalhe_url = reverse("cobranca:acordos-detalhe", args=[self.acordo_b.id])
+        resp_detalhe = self.client.get(acordo_detalhe_url)
+        self.assertEqual(resp_detalhe.status_code, status.HTTP_200_OK)
+        divida_json = resp_detalhe.data["dividas"][0]
+        self.assertEqual(divida_json["statusValorAcao"], True)
+        self.assertEqual(Decimal(str(divida_json["valorCobrancaAcao"])), Decimal("60.00"))
+
+        # 6) Extratos PDF (com e sem honorários) funcionam com statusValorAcao=True
+        self.client.force_authenticate(user=self.user_a)
+        for route in ("cobranca:extrato", "cobranca:extrato-sem-honorarios"):
+            pdf_res = self.client.get(reverse(route, args=[self.resp_a.id]))
+            self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
+            self.assertTrue(pdf_res.content.startswith(b"%PDF"))

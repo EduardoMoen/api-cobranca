@@ -281,6 +281,13 @@ class Divida(models.Model):
             )
         ]
 
+    @property
+    def valor_efetivo(self):
+        """Retorna valorCobrancaAcao quando statusValorAcao estiver marcado; caso contrário, valorCobranca."""
+        if self.statusValorAcao and self.valorCobrancaAcao is not None:
+            return self.valorCobrancaAcao
+        return self.valorCobranca
+
     def __str__(self):
         return f"{self.numeroCobranca}"
 

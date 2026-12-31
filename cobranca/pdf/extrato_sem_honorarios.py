@@ -375,7 +375,7 @@ def _gerar_extrato_pdf(responsavel, dividas, incluir_honorarios: bool) -> BytesI
         total_final = Decimal("0")
 
         for divida in lista_dividas:
-            valor_orig = Decimal(divida.valorCobranca or 0)
+            valor_orig = Decimal(divida.valor_efetivo or 0)
             valor_corr = Decimal(divida.valorCorrigido or 0)
             valor_multa = Decimal(divida.valorMultaJw or 0)
             valor_juros = Decimal(divida.valorJuroJw or 0)
@@ -403,7 +403,7 @@ def _gerar_extrato_pdf(responsavel, dividas, incluir_honorarios: bool) -> BytesI
                 str(divida.anoInicioCorrecao) if divida.anoInicioCorrecao is not None else "—",
                 str(divida.parcela or "—"),
                 vencimento_str,
-                _formatar_moeda(divida.valorCobranca),
+                _formatar_moeda(divida.valor_efetivo),
                 indice_str,
                 _formatar_moeda(divida.valorCorrigido),
                 _formatar_moeda(divida.valorMultaJw),

@@ -235,7 +235,7 @@ def distribuir_parcela(parcela: AcordoParcela):
             total=Sum("valor")
         )["total"] or Decimal(0)
 
-        saldo = divida.valorCobranca - total_baixado
+        saldo = divida.valor_efetivo - total_baixado
 
         if saldo <= 0:
             continue

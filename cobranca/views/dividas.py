@@ -122,10 +122,11 @@ class DividaViewSet(ModelViewSet):
                     divida.mesFimCorrecao,
                 )
 
-                divida.valorCorrigido = divida.valorCobranca / divida.indiceInicial * divida.indiceFinal
+                valor_base = divida.valor_efetivo
+                divida.valorCorrigido = valor_base / divida.indiceInicial * divida.indiceFinal
 
                 divida.percentualMulta = valor_multa
-                divida.valorMultaJw = divida.percentualMulta * divida.valorCobranca / 100
+                divida.valorMultaJw = divida.percentualMulta * valor_base / 100
 
                 divida.percentualJuros = valor_juros
                 divida.valorJuroJw = (

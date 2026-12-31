@@ -235,6 +235,8 @@ class AcordoDetalheDividaSerializer(serializers.ModelSerializer):
             "parcela",
             "dataVencimento",
             "valorCobranca",
+            "valorCobrancaAcao",
+            "statusValorAcao",
             "nomeAluno",
         ]
 
@@ -384,6 +386,19 @@ class DividaSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"responsavel": "O responsável não pertence ao seu escritório."}
                 )
+
+        status_valor_acao = attrs.get(
+            "statusValorAcao",
+            self.instance.statusValorAcao if self.instance else False,
+        )
+        valor_acao = attrs.get(
+            "valorCobrancaAcao",
+            self.instance.valorCobrancaAcao if self.instance else None,
+        )
+        if status_valor_acao and valor_acao is None:
+            raise serializers.ValidationError(
+                {"valorCobrancaAcao": "Informe o valor (ação) quando 'Valor ação' estiver marcado."}
+            )
         return attrs
 
     def _salvar_obs_responsavel(self, divida, obs):
