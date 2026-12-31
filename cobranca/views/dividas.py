@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -34,7 +35,11 @@ class DividaViewSet(ModelViewSet):
             "banco",
             "alinea",
             "tipoCobranca",
-        ).filter(entidade__escritorio_id=user.escritorio_id)
+        ).filter(entidade__escritorio_id=user.escritorio_id).order_by(
+            F("nomeAluno").asc(nulls_last=True),
+            "dataVencimento",
+            "id",
+        )
 
         return queryset
 

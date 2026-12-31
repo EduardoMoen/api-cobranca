@@ -1,3 +1,4 @@
+from django.db.models import Q
 from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -14,6 +15,15 @@ from cobranca.pdf.extrato import gerar_extrato_pdf
 from cobranca.pdf.extrato_sem_honorarios import gerar_extrato_sem_honorarios_pdf
 
 _DIVIDAS_SELECT_RELATED = ("responsavel", "escola", "entidade", "entidade__escritorio")
+
+_EXCLUIR_EXTRATO = (
+    Q(statusAcordo=True)
+    | Q(statusCancelado=True)
+    | Q(statusPagoJw=True)
+    | Q(statusEstornado=True)
+    | Q(valorPago__gt=0)
+)
+_EXCLUIR_CARTA = _EXCLUIR_EXTRATO | Q(statusNaoEnviarCarta=True)
 
 
 def _sem_dividas_response():
@@ -34,7 +44,9 @@ def extrato_view(request, responsavel_id):
     )
 
     dividas = list(
-        responsavel.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("dataVencimento")
+        responsavel.dividas.exclude(_EXCLUIR_EXTRATO)
+        .select_related(*_DIVIDAS_SELECT_RELATED)
+        .order_by("dataVencimento")
     )
     if not dividas:
         return _sem_dividas_response()
@@ -56,7 +68,9 @@ def extrato_sem_honorarios_view(request, responsavel_id):
     )
 
     dividas = list(
-        responsavel.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("dataVencimento")
+        responsavel.dividas.exclude(_EXCLUIR_EXTRATO)
+        .select_related(*_DIVIDAS_SELECT_RELATED)
+        .order_by("dataVencimento")
     )
     if not dividas:
         return _sem_dividas_response()
@@ -79,7 +93,9 @@ def carta_view(request, responsavel_id):
         entidade__escritorio_id=request.user.escritorio_id,
     )
     dividas = list(
-        responsavel.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("nomeAluno")
+        responsavel.dividas.exclude(_EXCLUIR_CARTA)
+        .select_related(*_DIVIDAS_SELECT_RELATED)
+        .order_by("nomeAluno")
     )
     if not dividas:
         return _sem_dividas_response()
@@ -100,7 +116,9 @@ def carta_word_view(request, responsavel_id):
         entidade__escritorio_id=request.user.escritorio_id,
     )
     dividas = list(
-        responsavel.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("nomeAluno")
+        responsavel.dividas.exclude(_EXCLUIR_CARTA)
+        .select_related(*_DIVIDAS_SELECT_RELATED)
+        .order_by("nomeAluno")
     )
     if not dividas:
         return _sem_dividas_response()
@@ -124,7 +142,9 @@ def carta_por_entidade_view(request, entidade_id):
         escritorio_id=request.user.escritorio_id,
     )
     dividas = list(
-        entidade.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("responsavel")
+        entidade.dividas.exclude(_EXCLUIR_CARTA)
+        .select_related(*_DIVIDAS_SELECT_RELATED)
+        .order_by("responsavel")
     )
     if not dividas:
         return _sem_dividas_response()
@@ -145,7 +165,9 @@ def carta_por_entidade_word_view(request, entidade_id):
         escritorio_id=request.user.escritorio_id,
     )
     dividas = list(
-        entidade.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("responsavel")
+        entidade.dividas.exclude(_EXCLUIR_CARTA)
+        .select_related(*_DIVIDAS_SELECT_RELATED)
+        .order_by("responsavel")
     )
     if not dividas:
         return _sem_dividas_response()
@@ -169,7 +191,9 @@ def carta_por_escola_word_view(request, escola_id):
         entidade__escritorio_id=request.user.escritorio_id,
     )
     dividas = list(
-        escola.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("responsavel")
+        escola.dividas.exclude(_EXCLUIR_CARTA)
+        .select_related(*_DIVIDAS_SELECT_RELATED)
+        .order_by("responsavel")
     )
     if not dividas:
         return _sem_dividas_response()
@@ -193,7 +217,9 @@ def carta_por_escola_view(request, escola_id):
         entidade__escritorio_id=request.user.escritorio_id,
     )
     dividas = list(
-        escola.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("responsavel")
+        escola.dividas.exclude(_EXCLUIR_CARTA)
+        .select_related(*_DIVIDAS_SELECT_RELATED)
+        .order_by("responsavel")
     )
     if not dividas:
         return _sem_dividas_response()

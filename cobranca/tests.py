@@ -393,3 +393,187 @@ class SecurityAndBusinessRulesTests(APITestCase):
             pdf_res = self.client.get(reverse(route, args=[self.resp_a.id]))
             self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
             self.assertTrue(pdf_res.content.startswith(b"%PDF"))
+
+    def test_dividas_ordering_and_document_exclusions(self):
+        self.client.force_authenticate(user=self.user_a)
+
+        # Ordenação: nomeAluno asc (nulls last), dataVencimento asc
+        Divida.objects.filter(entidade=self.entidade_a).delete()
+        Divida.objects.create(
+            entidade=self.entidade_a,
+            responsavel=self.resp_a,
+            tipoCobranca=self.tipo,
+            numeroCobranca="ORD-NULL",
+            dataVencimento=datetime.date(2024, 1, 1),
+            valorCobranca=Decimal("50.00"),
+            nomeAluno=None,
+        )
+        Divida.objects.create(
+            entidade=self.entidade_a,
+            responsavel=self.resp_a,
+            tipoCobranca=self.tipo,
+            numeroCobranca="ORD-B",
+            dataVencimento=datetime.date(2025, 1, 1),
+            valorCobranca=Decimal("50.00"),
+            nomeAluno="Bruno",
+        )
+        Divida.objects.create(
+            entidade=self.entidade_a,
+            responsavel=self.resp_a,
+            tipoCobranca=self.tipo,
+            numeroCobranca="ORD-A2",
+            dataVencimento=datetime.date(2025, 6, 1),
+            valorCobranca=Decimal("50.00"),
+            nomeAluno="Ana",
+        )
+        Divida.objects.create(
+            entidade=self.entidade_a,
+            responsavel=self.resp_a,
+            tipoCobranca=self.tipo,
+            numeroCobranca="ORD-A1",
+            dataVencimento=datetime.date(2025, 2, 1),
+            valorCobranca=Decimal("50.00"),
+            nomeAluno="Ana",
+        )
+
+        list_res = self.client.get(reverse("cobranca:dividas-list"))
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        numeros = [item["numeroCobranca"] for item in list_res.data["results"]]
+        self.assertEqual(numeros, ["ORD-A1", "ORD-A2", "ORD-B", "ORD-NULL"])
+
+        # Flags que excluem tanto de extrato quanto de carta
+        for idx, flag in enumerate(
+            ("statusAcordo", "statusCancelado", "statusPagoJw", "statusEstornado"),
+            start=1,
+        ):
+            resp_flag = Responsavel.objects.create(
+                cpf=f"7{idx:010d}", nome=f"Resp {flag}", entidade=self.entidade_a
+            )
+            escola_flag = Escola.objects.create(
+                codigo=f"F{idx}", nome=f"Escola {flag}", entidade=self.entidade_a
+            )
+            Divida.objects.create(
+                entidade=self.entidade_a,
+                responsavel=resp_flag,
+                tipoCobranca=self.tipo,
+                numeroCobranca=f"FLG-{idx}",
+                dataVencimento=datetime.date(2025, 3, 1),
+                valorCobranca=Decimal("100.00"),
+                escola=escola_flag,
+                **{flag: True},
+            )
+            for route, arg in (
+                ("cobranca:extrato", resp_flag.id),
+                ("cobranca:extrato-sem-honorarios", resp_flag.id),
+                ("cobranca:carta", resp_flag.id),
+                ("cobranca:carta-word", resp_flag.id),
+                ("cobranca:carta-por-escola", escola_flag.id),
+                ("cobranca:carta-escola-word", escola_flag.id),
+            ):
+                res = self.client.get(reverse(route, args=[arg]))
+                self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND, f"{flag} falhou em {route}")
+
+        # statusNaoEnviarCarta exclui das cartas, mas MANTÉM nos extratos
+        resp_nocarta = Responsavel.objects.create(
+            cpf="88888888888", nome="Resp Nao Carta", entidade=self.entidade_a
+        )
+        escola_nocarta = Escola.objects.create(
+            codigo="NC1", nome="Escola Nao Carta", entidade=self.entidade_a
+        )
+        Divida.objects.create(
+            entidade=self.entidade_a,
+            responsavel=resp_nocarta,
+            tipoCobranca=self.tipo,
+            numeroCobranca="FLG-NOCARTA",
+            dataVencimento=datetime.date(2025, 3, 1),
+            valorCobranca=Decimal("100.00"),
+            escola=escola_nocarta,
+            statusNaoEnviarCarta=True,
+        )
+        for route in ("cobranca:extrato", "cobranca:extrato-sem-honorarios"):
+            self.assertEqual(
+                self.client.get(reverse(route, args=[resp_nocarta.id])).status_code,
+                status.HTTP_200_OK,
+            )
+        for route, arg in (
+            ("cobranca:carta", resp_nocarta.id),
+            ("cobranca:carta-word", resp_nocarta.id),
+            ("cobranca:carta-por-escola", escola_nocarta.id),
+            ("cobranca:carta-escola-word", escola_nocarta.id),
+        ):
+            self.assertEqual(
+                self.client.get(reverse(route, args=[arg])).status_code,
+                status.HTTP_404_NOT_FOUND,
+            )
+
+        # valorPago > 0 exclui de extratos e cartas; valorPago == 0 mantém
+        resp_pago = Responsavel.objects.create(
+            cpf="99999999991", nome="Resp Pago", entidade=self.entidade_a
+        )
+        escola_pago = Escola.objects.create(
+            codigo="PG1", nome="Escola Pago", entidade=self.entidade_a
+        )
+        Divida.objects.create(
+            entidade=self.entidade_a,
+            responsavel=resp_pago,
+            tipoCobranca=self.tipo,
+            numeroCobranca="FLG-PAGO-GT0",
+            dataVencimento=datetime.date(2025, 3, 1),
+            valorCobranca=Decimal("100.00"),
+            valorPago=Decimal("0.01"),
+            escola=escola_pago,
+        )
+        for route, arg in (
+            ("cobranca:extrato", resp_pago.id),
+            ("cobranca:extrato-sem-honorarios", resp_pago.id),
+            ("cobranca:carta", resp_pago.id),
+            ("cobranca:carta-word", resp_pago.id),
+            ("cobranca:carta-por-escola", escola_pago.id),
+            ("cobranca:carta-escola-word", escola_pago.id),
+        ):
+            self.assertEqual(
+                self.client.get(reverse(route, args=[arg])).status_code,
+                status.HTTP_404_NOT_FOUND,
+                f"valorPago > 0 falhou em {route}",
+            )
+
+        resp_zero = Responsavel.objects.create(
+            cpf="99999999992", nome="Resp Zero", entidade=self.entidade_a
+        )
+        escola_zero = Escola.objects.create(
+            codigo="PG0", nome="Escola Zero", entidade=self.entidade_a
+        )
+        Divida.objects.create(
+            entidade=self.entidade_a,
+            responsavel=resp_zero,
+            tipoCobranca=self.tipo,
+            numeroCobranca="FLG-PAGO-0",
+            dataVencimento=datetime.date(2025, 3, 1),
+            valorCobranca=Decimal("100.00"),
+            valorPago=Decimal("0.00"),
+            escola=escola_zero,
+        )
+        for route, arg in (
+            ("cobranca:extrato", resp_zero.id),
+            ("cobranca:extrato-sem-honorarios", resp_zero.id),
+            ("cobranca:carta", resp_zero.id),
+            ("cobranca:carta-word", resp_zero.id),
+            ("cobranca:carta-por-escola", escola_zero.id),
+            ("cobranca:carta-escola-word", escola_zero.id),
+        ):
+            self.assertEqual(
+                self.client.get(reverse(route, args=[arg])).status_code,
+                status.HTTP_200_OK,
+                f"valorPago == 0 falhou em {route}",
+            )
+
+        # Filtro ?so_devedores=true mantém apenas devedores (e quem tem só statusNaoEnviarCarta)
+        so_dev_res = self.client.get(reverse("cobranca:dividas-list"), {"so_devedores": "true"})
+        self.assertEqual(so_dev_res.status_code, status.HTTP_200_OK)
+        numeros_dev = {item["numeroCobranca"] for item in so_dev_res.data["results"]}
+        self.assertIn("ORD-A1", numeros_dev)
+        self.assertIn("FLG-NOCARTA", numeros_dev)
+        self.assertIn("FLG-PAGO-0", numeros_dev)
+        self.assertNotIn("FLG-PAGO-GT0", numeros_dev)
+        for idx in range(1, 5):
+            self.assertNotIn(f"FLG-{idx}", numeros_dev)

@@ -145,6 +145,21 @@ class DividaFilter(django_filters.FilterSet):
         field_name="entidade_id",
         required=False,
     )
+    so_devedores = django_filters.BooleanFilter(
+        method="filtrar_so_devedores",
+        required=False,
+    )
+
+    def filtrar_so_devedores(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.exclude(
+            Q(statusAcordo=True)
+            | Q(statusCancelado=True)
+            | Q(statusPagoJw=True)
+            | Q(statusEstornado=True)
+            | Q(valorPago__gt=0)
+        )
 
     def filtrar_aluno(self, queryset, name, value):
         termo = (value or "").strip()
