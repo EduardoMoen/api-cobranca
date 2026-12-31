@@ -1,3 +1,4 @@
+import logging
 import requests
 import os
 import threading
@@ -18,6 +19,9 @@ from cobranca.serializers import ResponsavelImportacaoSerializer
 
 class ExternalApiError(Exception):
     """Falha ao obter uma página da API externa (a importação inteira é abortada)."""
+
+
+logger = logging.getLogger(__name__)
 
 
 # Requisições simultâneas à API externa ao buscar as páginas restantes
@@ -277,8 +281,30 @@ def enviar_baixa_api(parcela: AcordoParcela, divida: Divida, valor: Decimal):
         "numeroRecibo": f"{parcela.id}"
     }
 
-    response = requests.post(url=url, json=payload, headers=headers)
+    try:
+        response = requests.post(
+            url=url,
+            json=payload,
+            headers=headers,
+            timeout=EXTERNAL_TIMEOUT,
+        )
+    except requests.RequestException as e:
+        logger.warning(
+            "Falha de conexão ao enviar baixa da parcela %s (dívida %s): %s",
+            parcela.id,
+            divida.id,
+            e,
+        )
+        return None
+
     if response.status_code == 200:
         return response.json()
-    else:
-        return None
+
+    logger.warning(
+        "API externa recusou baixa da parcela %s (dívida %s): HTTP %s - %s",
+        parcela.id,
+        divida.id,
+        response.status_code,
+        (response.text or "")[:300],
+    )
+    return None

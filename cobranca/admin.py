@@ -50,7 +50,7 @@ class EscritorioAdmin(admin.ModelAdmin):
 class ResponsavelAdmin(admin.ModelAdmin):
     list_display = ("id", "nome", "entidade")
     list_filter = ["entidade"]
-    search_fields = ["nome", "entidade"]
+    search_fields = ["nome", "cpf", "entidade__nome"]
 
 @admin.register(Entidade)
 class EntidadeAdmin(admin.ModelAdmin):
@@ -66,7 +66,7 @@ class EscolaAdmin(admin.ModelAdmin):
 class DividaAdmin(admin.ModelAdmin):
     list_display = ("id", "numeroCobranca", "entidade")
     list_filter = ["entidade"]
-    search_fields = ["numeroCobranca", "entidade"]
+    search_fields = ["numeroCobranca", "entidade__nome"]
 
 
 @admin.register(ResponsavelImportacao)

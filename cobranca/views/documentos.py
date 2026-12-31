@@ -1,0 +1,180 @@
+from django.http import HttpResponse
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.generics import get_object_or_404
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from cobranca.models import Entidade, Escola, Responsavel
+from cobranca.pdf.carta import gerar_carta_pdf
+from cobranca.pdf.carta_por_entidade import carta_por_entidade
+from cobranca.pdf.carta_word import gerar_carta_word
+from cobranca.pdf.cartas_entidade_word import gerar_carta_entidade_word
+from cobranca.pdf.extrato import gerar_extrato_pdf
+
+_DIVIDAS_SELECT_RELATED = ("responsavel", "escola", "entidade", "entidade__escritorio")
+
+
+def _sem_dividas_response():
+    return Response(
+        {"detail": "Nenhuma dívida encontrada para gerar o documento."},
+        status=status.HTTP_404_NOT_FOUND,
+    )
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def extrato_view(request, responsavel_id):
+    # Busca responsavel no escritório do usuário
+    responsavel = get_object_or_404(
+        Responsavel,
+        id=responsavel_id,
+        entidade__escritorio_id=request.user.escritorio_id,
+    )
+
+    dividas = list(
+        responsavel.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("dataVencimento")
+    )
+    if not dividas:
+        return _sem_dividas_response()
+
+    pdf_buffer = gerar_extrato_pdf(responsavel, dividas)
+
+    response = HttpResponse(pdf_buffer, content_type="application/pdf")
+    response["Content-Disposition"] = f'inline; filename="extrato_{responsavel.nome}.pdf"'
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def carta_view(request, responsavel_id):
+    responsavel = get_object_or_404(
+        Responsavel,
+        id=responsavel_id,
+        entidade__escritorio_id=request.user.escritorio_id,
+    )
+    dividas = list(
+        responsavel.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("nomeAluno")
+    )
+    if not dividas:
+        return _sem_dividas_response()
+
+    pdf_buffer = gerar_carta_pdf(responsavel, dividas)
+
+    response = HttpResponse(pdf_buffer, content_type="application/pdf")
+    response["Content-Disposition"] = 'inline; filename="carta.pdf"'
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def carta_word_view(request, responsavel_id):
+    responsavel = get_object_or_404(
+        Responsavel,
+        id=responsavel_id,
+        entidade__escritorio_id=request.user.escritorio_id,
+    )
+    dividas = list(
+        responsavel.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("nomeAluno")
+    )
+    if not dividas:
+        return _sem_dividas_response()
+
+    word_buffer = gerar_carta_word(responsavel, dividas)
+
+    response = HttpResponse(
+        word_buffer,
+        content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    response["Content-Disposition"] = 'attachment; filename="carta.docx"'
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def carta_por_entidade_view(request, entidade_id):
+    entidade = get_object_or_404(
+        Entidade,
+        id=entidade_id,
+        escritorio_id=request.user.escritorio_id,
+    )
+    dividas = list(
+        entidade.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("responsavel")
+    )
+    if not dividas:
+        return _sem_dividas_response()
+
+    pdf_buffer = carta_por_entidade(dividas)
+
+    response = HttpResponse(pdf_buffer, content_type="application/pdf")
+    response["Content-Disposition"] = 'inline; filename="Carta_entidade.pdf"'
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def carta_por_entidade_word_view(request, entidade_id):
+    entidade = get_object_or_404(
+        Entidade,
+        id=entidade_id,
+        escritorio_id=request.user.escritorio_id,
+    )
+    dividas = list(
+        entidade.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("responsavel")
+    )
+    if not dividas:
+        return _sem_dividas_response()
+
+    word_buffer = gerar_carta_entidade_word(dividas)
+
+    response = HttpResponse(
+        word_buffer,
+        content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    response["Content-Disposition"] = 'attachment; filename="carta.docx"'
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def carta_por_escola_word_view(request, escola_id):
+    escola = get_object_or_404(
+        Escola,
+        id=escola_id,
+        entidade__escritorio_id=request.user.escritorio_id,
+    )
+    dividas = list(
+        escola.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("responsavel")
+    )
+    if not dividas:
+        return _sem_dividas_response()
+
+    word_buffer = gerar_carta_entidade_word(dividas)
+
+    response = HttpResponse(
+        word_buffer,
+        content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    response["Content-Disposition"] = 'attachment; filename="carta.docx"'
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def carta_por_escola_view(request, escola_id):
+    escola = get_object_or_404(
+        Escola,
+        id=escola_id,
+        entidade__escritorio_id=request.user.escritorio_id,
+    )
+    dividas = list(
+        escola.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("responsavel")
+    )
+    if not dividas:
+        return _sem_dividas_response()
+
+    pdf_buffer = carta_por_entidade(dividas)
+
+    response = HttpResponse(pdf_buffer, content_type="application/pdf")
+    response["Content-Disposition"] = 'inline; filename="Carta_escola.pdf"'
+    return response

@@ -10,7 +10,9 @@ from cobranca.models import (
     PosicaoContrato,
     Andamento,
     Escritorio,
-    Entidade, Responsavel,
+    Entidade,
+    Responsavel,
+    Indice,
 )
 
 
@@ -62,9 +64,15 @@ class LugarFilter(BaseNomeFilter):
 
 
 class EntidadeFilter(BaseNomeFilter):
+    codigo = django_filters.CharFilter(
+        field_name="codigo",
+        lookup_expr="icontains",
+        required=False,
+    )
+
     class Meta:
         model = Entidade
-        fields = ["nome"]
+        fields = ["nome", "codigo"]
 
 
 class PosicaoContratoFilter(BaseNomeFilter):
@@ -98,6 +106,20 @@ class EscolaFilter(BaseNomeFilter):
         field_name="entidade_id",
         required=False,
     )
+    codigo = django_filters.CharFilter(
+        field_name="codigo",
+        lookup_expr="icontains",
+        required=False,
+    )
+
+
+class IndiceFilter(django_filters.FilterSet):
+    ano = django_filters.NumberFilter(field_name="ano", required=False)
+    mes = django_filters.NumberFilter(field_name="mes", required=False)
+
+    class Meta:
+        model = Indice
+        fields = ["ano", "mes"]
 
 
 class DividaFilter(django_filters.FilterSet):

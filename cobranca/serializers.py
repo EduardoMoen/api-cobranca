@@ -65,12 +65,14 @@ class PosicaoChequeSerializer(serializers.ModelSerializer):
     class Meta:
         model = PosicaoCheque
         fields = "__all__"
+        extra_kwargs = {"escritorio": {"read_only": True}}
 
 
 class EntidadeSerializer(serializers.ModelSerializer):
     class Meta:
         model = Entidade
         fields = "__all__"
+        extra_kwargs = {"escritorio": {"read_only": True}}
 
 
 class EscolaSerializer(serializers.ModelSerializer):
@@ -83,6 +85,9 @@ class EscolaSerializer(serializers.ModelSerializer):
         fields = "__all__"
 
     def validate_entidade(self, value):
+        request = self.context.get("request")
+        if request is not None and value.escritorio_id != request.user.escritorio_id:
+            raise serializers.ValidationError("A entidade não pertence ao seu escritório.")
         # Na alteração a entidade da escola não pode ser trocada
         if self.instance is not None and value.pk != self.instance.entidade_id:
             raise serializers.ValidationError("A entidade da escola não pode ser alterada.")
@@ -107,6 +112,9 @@ class ResponsavelSerializer(serializers.ModelSerializer):
         return re.sub(r'\D', '', value)
 
     def validate_entidade(self, value):
+        request = self.context.get("request")
+        if request is not None and value.escritorio_id != request.user.escritorio_id:
+            raise serializers.ValidationError("A entidade não pertence ao seu escritório.")
         # Na alteração a entidade do responsável não pode ser trocada
         if self.instance is not None and value.pk != self.instance.entidade_id:
             raise serializers.ValidationError("A entidade do responsável não pode ser alterada.")
@@ -121,18 +129,21 @@ class PosicaoContratoSerializer(serializers.ModelSerializer):
     class Meta:
         model = PosicaoContrato
         fields = "__all__"
+        extra_kwargs = {"escritorio": {"read_only": True}}
 
 
 class LugarSerializer(serializers.ModelSerializer):
     class Meta:
         model = Lugar
         fields = "__all__"
+        extra_kwargs = {"escritorio": {"read_only": True}}
 
 
 class AndamentoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Andamento
         fields = "__all__"
+        extra_kwargs = {"escritorio": {"read_only": True}}
 
 
 class AlineaSerializer(serializers.ModelSerializer):
@@ -358,6 +369,22 @@ class DividaSerializer(serializers.ModelSerializer):
         model = Divida
         fields = "__all__"
         validators = []
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        if request is not None:
+            escritorio_id = request.user.escritorio_id
+            entidade = attrs.get("entidade")
+            if entidade is not None and entidade.escritorio_id != escritorio_id:
+                raise serializers.ValidationError(
+                    {"entidade": "A entidade não pertence ao seu escritório."}
+                )
+            responsavel = attrs.get("responsavel")
+            if responsavel is not None and responsavel.entidade.escritorio_id != escritorio_id:
+                raise serializers.ValidationError(
+                    {"responsavel": "O responsável não pertence ao seu escritório."}
+                )
+        return attrs
 
     def _salvar_obs_responsavel(self, divida, obs):
         responsavel = divida.responsavel

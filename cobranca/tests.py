@@ -1,3 +1,276 @@
-from django.test import TestCase
+import datetime
+from decimal import Decimal
+from unittest.mock import patch
 
-# Create your tests here.
+from django.test import override_settings
+from django.urls import reverse
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from cobranca.models import (
+    Acordo,
+    AcordoParcela,
+    Baixa,
+    Banco,
+    Divida,
+    Entidade,
+    Escola,
+    Escritorio,
+    Indice,
+    PosicaoCheque,
+    Responsavel,
+    TipoCobranca,
+    Usuario,
+)
+
+
+class SecurityAndBusinessRulesTests(APITestCase):
+    def setUp(self):
+        self.escritorio_a = Escritorio.objects.create(nome="Escritório A")
+        self.escritorio_b = Escritorio.objects.create(nome="Escritório B")
+
+        self.user_a = Usuario.objects.create_user(
+            username="user_a",
+            password="password123",
+            escritorio=self.escritorio_a,
+        )
+        self.user_b = Usuario.objects.create_user(
+            username="user_b",
+            password="password123",
+            escritorio=self.escritorio_b,
+        )
+        self.superuser = Usuario.objects.create_superuser(
+            username="admin",
+            password="password123",
+            email="admin@example.com",
+            escritorio=self.escritorio_a,
+        )
+
+        self.tipo = TipoCobranca.objects.create(id=1, nome="Boleto")
+        self.banco = Banco.objects.create(id=1, nome="Banco Teste")
+
+        self.entidade_a = Entidade.objects.create(
+            codigo="000001", nome="Entidade A", escritorio=self.escritorio_a
+        )
+        self.entidade_b = Entidade.objects.create(
+            codigo="000002", nome="Entidade B", escritorio=self.escritorio_b
+        )
+
+        self.escola_a = Escola.objects.create(
+            codigo="1", nome="Escola A", entidade=self.entidade_a
+        )
+        self.escola_b = Escola.objects.create(
+            codigo="1", nome="Escola B", entidade=self.entidade_b
+        )
+
+        self.resp_a = Responsavel.objects.create(
+            cpf="11111111111", nome="Resp A", entidade=self.entidade_a
+        )
+        self.resp_b = Responsavel.objects.create(
+            cpf="22222222222", nome="Resp B", entidade=self.entidade_b
+        )
+
+        self.posicao_b = PosicaoCheque.objects.create(
+            nome="Posição B", escritorio=self.escritorio_b
+        )
+
+        self.acordo_b = Acordo.objects.create(
+            responsavel=self.resp_b,
+            data=datetime.date(2026, 1, 10),
+            valor=Decimal("100.00"),
+        )
+        self.parcela_b = AcordoParcela.objects.create(
+            acordo=self.acordo_b,
+            vencimento=datetime.date(2026, 2, 10),
+            valor=Decimal("100.00"),
+        )
+
+        self.divida_a = Divida.objects.create(
+            entidade=self.entidade_a,
+            responsavel=self.resp_a,
+            tipoCobranca=self.tipo,
+            numeroCobranca="DIV-A-1",
+            dataVencimento=datetime.date(2025, 1, 10),
+            valorCobranca=Decimal("100.00"),
+            escola=self.escola_a,
+        )
+        self.divida_b = Divida.objects.create(
+            entidade=self.entidade_b,
+            responsavel=self.resp_b,
+            tipoCobranca=self.tipo,
+            numeroCobranca="DIV-B-1",
+            dataVencimento=datetime.date(2025, 1, 10),
+            valorCobranca=Decimal("100.00"),
+            escola=self.escola_b,
+            acordo=self.acordo_b,
+        )
+
+    def test_posicao_cheque_isolated_on_write(self):
+        self.client.force_authenticate(user=self.user_a)
+        url = reverse("cobranca:posicaocheques-detail", args=[self.posicao_b.id])
+
+        resp_put = self.client.put(url, {"nome": "Alterado"}, format="json")
+        self.assertEqual(resp_put.status_code, status.HTTP_404_NOT_FOUND)
+
+        resp_del = self.client.delete(url)
+        self.assertEqual(resp_del.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(PosicaoCheque.objects.filter(id=self.posicao_b.id).exists())
+
+    def test_acordo_parcela_isolated_by_escritorio(self):
+        self.client.force_authenticate(user=self.user_a)
+        url = reverse("cobranca:acordoparcelas-list")
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["count"], 0)
+
+        detail_url = reverse("cobranca:acordoparcelas-detail", args=[self.parcela_b.id])
+        self.assertEqual(self.client.get(detail_url).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_superuser_permissions_on_admin_endpoints(self):
+        # Usuário comum: leitura permitida em banco, escrita negada
+        self.client.force_authenticate(user=self.user_a)
+        self.assertEqual(
+            self.client.get(reverse("cobranca:bancos-list")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("cobranca:bancos-list"), {"id": 2, "nome": "Banco Novo"}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        # Endpoints restritos a superusuário
+        self.assertEqual(
+            self.client.get(reverse("cobranca:escritorios-list")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(reverse("cobranca:limpar-importacao")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(reverse("cobranca:enviar-cobrancas-email")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Superusuário: acesso liberado
+        self.client.force_authenticate(user=self.superuser)
+        self.assertEqual(
+            self.client.get(reverse("cobranca:escritorios-list")).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("cobranca:bancos-list"), {"id": 2, "nome": "Banco Novo"}, format="json"
+            ).status_code,
+            status.HTTP_201_CREATED,
+        )
+
+    def test_pdf_endpoints_require_auth_and_respect_escritorio(self):
+        extrato_url = reverse("cobranca:extrato", args=[self.resp_b.id])
+        carta_url = reverse("cobranca:carta", args=[self.resp_b.id])
+        entidade_url = reverse("cobranca:carta-por-entidade", args=[self.entidade_b.id])
+        escola_url = reverse("cobranca:carta-por-escola", args=[self.escola_b.id])
+
+        # Sem login -> 401
+        for url in (extrato_url, carta_url, entidade_url, escola_url):
+            self.assertEqual(self.client.get(url).status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Usuário de outro escritório -> 404
+        self.client.force_authenticate(user=self.user_a)
+        for url in (extrato_url, carta_url, entidade_url, escola_url):
+            self.assertEqual(self.client.get(url).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_baixar_parcela_respects_escritorio_and_prevents_duplicates(self):
+        url = reverse("cobranca:baixar-parcela")
+
+        # Outro escritório não pode baixar parcela_b
+        self.client.force_authenticate(user=self.user_a)
+        resp_forbidden = self.client.post(url, {"parcela_id": str(self.parcela_b.id)}, format="json")
+        self.assertEqual(resp_forbidden.status_code, status.HTTP_404_NOT_FOUND)
+
+        # Escritório correto consegue baixar uma vez, mas não duas
+        self.client.force_authenticate(user=self.user_b)
+        with patch("cobranca.services.enviar_baixa_api", return_value={"ok": True}) as mock_api:
+            first = self.client.post(url, {"parcela_id": str(self.parcela_b.id)}, format="json")
+            self.assertEqual(first.status_code, status.HTTP_200_OK)
+            self.assertEqual(Baixa.objects.filter(parcela=self.parcela_b).count(), 1)
+            self.assertEqual(mock_api.call_count, 1)
+
+            second = self.client.post(url, {"parcela_id": str(self.parcela_b.id)}, format="json")
+            self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertEqual(Baixa.objects.filter(parcela=self.parcela_b).count(), 1)
+            self.assertEqual(mock_api.call_count, 1)
+
+    def test_calculado_isolated_and_handles_missing_indice(self):
+        self.client.force_authenticate(user=self.user_a)
+
+        # Responsável de outro escritório não sofre recálculo
+        url_b = f"/api/dividas/{self.resp_b.id}/calculado/10/"
+        resp_b = self.client.post(url_b)
+        self.assertEqual(resp_b.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_b.data, [])
+        self.divida_b.refresh_from_db()
+        self.assertIsNone(self.divida_b.valorTotal)
+
+        # Sem índice inicial -> 400 (não ZeroDivisionError)
+        url_a = f"/api/dividas/{self.resp_a.id}/calculado/10/"
+        resp_missing = self.client.post(url_a)
+        self.assertEqual(resp_missing.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Com índice cadastrado -> 200
+        Indice.objects.create(ano=2025, mes=1, indice=Decimal("1.00000000"))
+        resp_ok = self.client.post(url_a)
+        self.assertEqual(resp_ok.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(resp_ok.data), 1)
+
+    def test_pdf_and_word_handle_empty_and_incomplete_dividas(self):
+        resp_vazio = Responsavel.objects.create(
+            cpf="33333333333", nome="Resp Sem Divida", entidade=self.entidade_a
+        )
+        self.client.force_authenticate(user=self.user_a)
+
+        # Sem dívidas -> 404 limpo (em vez de IndexError 500)
+        for route in ("cobranca:extrato", "cobranca:carta", "cobranca:carta-word"):
+            res = self.client.get(reverse(route, args=[resp_vazio.id]))
+            self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
+
+        # Dívida sem escola e sem cálculo -> 200 sem erro
+        resp_incompleto = Responsavel.objects.create(
+            cpf="44444444444", nome="Resp Incompleto", entidade=self.entidade_a
+        )
+        Divida.objects.create(
+            entidade=self.entidade_a,
+            responsavel=resp_incompleto,
+            tipoCobranca=self.tipo,
+            numeroCobranca="DIV-INC-1",
+            dataVencimento=datetime.date(2025, 3, 15),
+            valorCobranca=Decimal("150.00"),
+            escola=None,
+        )
+
+        for route, arg in (
+            ("cobranca:extrato", resp_incompleto.id),
+            ("cobranca:carta", resp_incompleto.id),
+            ("cobranca:carta-word", resp_incompleto.id),
+            ("cobranca:carta-por-entidade", self.entidade_a.id),
+            ("cobranca:carta-entidade-word", self.entidade_a.id),
+        ):
+            res = self.client.get(reverse(route, args=[arg]))
+            self.assertEqual(res.status_code, status.HTTP_200_OK, f"Falhou em {route}")
+            self.assertGreater(len(res.content), 0)
+
+    @override_settings(
+        STORAGES={
+            "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+            "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+        }
+    )
+    def test_admin_search_fields_work(self):
+        self.client.force_login(self.superuser)
+        for path in (
+            "/admin/cobranca/responsavel/?q=Entidade",
+            "/admin/cobranca/divida/?q=Entidade",
+        ):
+            res = self.client.get(path)
+            self.assertEqual(res.status_code, status.HTTP_200_OK, f"Falhou em {path}")
