@@ -153,9 +153,9 @@ def gerar_carta_entidade_word(dividas, template_texto: str | None = None):
                 p.alignment = WD_PARAGRAPH_ALIGNMENT.JUSTIFY
 
                 document.add_paragraph()
-            document.add_paragraph("Atenciosamente,")
-            document.add_paragraph()
-            document.add_paragraph("Cremovale Cobranças e Serviços Ltda")
+            p = document.add_paragraph()
+            p.add_run("Atenciosamente,\n")
+            p.add_run("Cremovale Cobranças e Serviços Ltda")
 
             if contador_aluno < total_alunos:
                 document.add_page_break()

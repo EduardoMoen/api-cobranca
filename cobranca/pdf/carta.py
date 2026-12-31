@@ -108,8 +108,8 @@ def _desenhar_pagina_carta(canvas, doc, endereco: str, fone: str, data_extenso: 
 
     canvas.setFillColor(COLOR_MUTED)
     canvas.setFont("Helvetica", 8)
-    canvas.drawString(44, 24, endereco)
-    canvas.drawString(44, 13, fone)
+    canvas.drawCentredString(width / 2, 24, endereco)
+    canvas.drawCentredString(width / 2, 13, fone)
     canvas.drawRightString(width - 44, 18, f"Página {doc.page}")
 
     canvas.restoreState()
@@ -182,13 +182,13 @@ def _montar_elementos_carta(
         leading=14,
         textColor=COLOR_TEXT,
     )
-    assinatura_nome = ParagraphStyle(
-        "AssinaturaNome",
+    assinatura_style = ParagraphStyle(
+        "AssinaturaPreta",
         parent=styles["Normal"],
-        fontName="Helvetica-Bold",
-        fontSize=10.5,
-        leading=14,
-        textColor=COLOR_PRIMARY,
+        fontName="Helvetica",
+        fontSize=10.2,
+        leading=15,
+        textColor=COLOR_TEXT,
     )
 
     def cell(label: str, value: str, bold: bool = True):
@@ -251,17 +251,8 @@ def _montar_elementos_carta(
             card,
             Spacer(1, 28),
             *corpo_elements,
-            Spacer(1, 56),
-            Paragraph("Atenciosamente,", body_style),
-            Spacer(1, 44),
-            Table(
-                [[""]],
-                colWidths=[220],
-                hAlign="LEFT",
-                style=TableStyle([("LINEABOVE", (0, 0), (0, 0), 0.75, COLOR_BORDER)]),
-            ),
-            Spacer(1, 4),
-            Paragraph("Cremovale Cobranças e Serviços Ltda", assinatura_nome),
+            Spacer(1, 24),
+            Paragraph("Atenciosamente,<br/>Cremovale Cobranças e Serviços Ltda", assinatura_style),
         ]
 
     texto1 = (
@@ -320,17 +311,8 @@ def _montar_elementos_carta(
         Paragraph(texto2, body_style),
         Spacer(1, 16),
         Paragraph(texto3, body_style),
-        Spacer(1, 56),
-        Paragraph("Atenciosamente,", body_style),
-        Spacer(1, 44),
-        Table(
-            [[""]],
-            colWidths=[220],
-            hAlign="LEFT",
-            style=TableStyle([("LINEABOVE", (0, 0), (0, 0), 0.75, COLOR_BORDER)]),
-        ),
-        Spacer(1, 4),
-        Paragraph("Cremovale Cobranças e Serviços Ltda", assinatura_nome),
+        Spacer(1, 24),
+        Paragraph("Atenciosamente,<br/>Cremovale Cobranças e Serviços Ltda", assinatura_style),
     ]
 
 

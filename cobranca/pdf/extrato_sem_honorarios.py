@@ -119,8 +119,8 @@ def _desenhar_pagina(canvas, doc, endereco: str, fone: str, data_emissao: str, s
 
     canvas.setFillColor(COLOR_MUTED)
     canvas.setFont("Helvetica", 8)
-    canvas.drawString(32, 20, endereco)
-    canvas.drawString(32, 10, fone)
+    canvas.drawCentredString(width / 2, 20, endereco)
+    canvas.drawCentredString(width / 2, 10, fone)
     canvas.drawRightString(width - 32, 16, f"Página {doc.page}")
 
     canvas.restoreState()
