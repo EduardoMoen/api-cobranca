@@ -11,6 +11,7 @@ from cobranca.pdf.carta_por_entidade import carta_por_entidade
 from cobranca.pdf.carta_word import gerar_carta_word
 from cobranca.pdf.cartas_entidade_word import gerar_carta_entidade_word
 from cobranca.pdf.extrato import gerar_extrato_pdf
+from cobranca.pdf.extrato_sem_honorarios import gerar_extrato_sem_honorarios_pdf
 
 _DIVIDAS_SELECT_RELATED = ("responsavel", "escola", "entidade", "entidade__escritorio")
 
@@ -42,6 +43,30 @@ def extrato_view(request, responsavel_id):
 
     response = HttpResponse(pdf_buffer, content_type="application/pdf")
     response["Content-Disposition"] = f'inline; filename="extrato_{responsavel.nome}.pdf"'
+    return response
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def extrato_sem_honorarios_view(request, responsavel_id):
+    responsavel = get_object_or_404(
+        Responsavel,
+        id=responsavel_id,
+        entidade__escritorio_id=request.user.escritorio_id,
+    )
+
+    dividas = list(
+        responsavel.dividas.select_related(*_DIVIDAS_SELECT_RELATED).order_by("dataVencimento")
+    )
+    if not dividas:
+        return _sem_dividas_response()
+
+    pdf_buffer = gerar_extrato_sem_honorarios_pdf(responsavel, dividas)
+
+    response = HttpResponse(pdf_buffer, content_type="application/pdf")
+    response["Content-Disposition"] = (
+        f'inline; filename="extrato_sem_honorarios_{responsavel.nome}.pdf"'
+    )
     return response
 
 

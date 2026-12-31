@@ -29,6 +29,7 @@ from cobranca.views.documentos import (
     carta_por_escola_word_view,
     carta_view,
     carta_word_view,
+    extrato_sem_honorarios_view,
     extrato_view,
 )
 from cobranca.views.envios import (
@@ -71,6 +72,7 @@ __all__ = [
     "BaixarParcela",
     "PrimeiraParcelaNaoPagaView",
     "extrato_view",
+    "extrato_sem_honorarios_view",
     "carta_view",
     "carta_word_view",
     "carta_por_entidade_view",

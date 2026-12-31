@@ -274,3 +274,62 @@ class SecurityAndBusinessRulesTests(APITestCase):
         ):
             res = self.client.get(path)
             self.assertEqual(res.status_code, status.HTTP_200_OK, f"Falhou em {path}")
+
+    def test_extrato_sem_honorarios_auth_isolation_and_content(self):
+        url_b = reverse("cobranca:extrato-sem-honorarios", args=[self.resp_b.id])
+        # Sem login -> 401
+        self.assertEqual(self.client.get(url_b).status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Outro escritório -> 404
+        self.client.force_authenticate(user=self.user_a)
+        self.assertEqual(self.client.get(url_b).status_code, status.HTTP_404_NOT_FOUND)
+
+        # Responsável sem dívidas -> 404
+        resp_vazio = Responsavel.objects.create(
+            cpf="55555555555", nome="Sem Divida", entidade=self.entidade_a
+        )
+        self.assertEqual(
+            self.client.get(reverse("cobranca:extrato-sem-honorarios", args=[resp_vazio.id])).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+        # Dívida calculada (com honorários preenchidos) -> 200 PDF
+        self.divida_a.dataAcertoJw = datetime.date(2026, 12, 31)
+        self.divida_a.anoInicioCorrecao = 2025
+        self.divida_a.indiceInicial = Decimal("1.0000000000")
+        self.divida_a.valorCorrigido = Decimal("110.00")
+        self.divida_a.percentualMulta = Decimal("2.000000")
+        self.divida_a.valorMultaJw = Decimal("2.00")
+        self.divida_a.percentualJuros = Decimal("1.000000")
+        self.divida_a.valorJuroJw = Decimal("10.00")
+        self.divida_a.valorSubtotal = Decimal("122.00")
+        self.divida_a.percentualHonorarios = Decimal("10.000000")
+        self.divida_a.valorHonorarios = Decimal("12.20")
+        self.divida_a.valorTotal = Decimal("134.20")
+        self.divida_a.save()
+
+        res_calc = self.client.get(
+            reverse("cobranca:extrato-sem-honorarios", args=[self.resp_a.id])
+        )
+        self.assertEqual(res_calc.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_calc["Content-Type"], "application/pdf")
+        self.assertTrue(res_calc.content.startswith(b"%PDF"))
+
+        # Dívida incompleta (sem escola e sem cálculo) -> 200 PDF
+        resp_inc = Responsavel.objects.create(
+            cpf="66666666666", nome="Incompleto & Filho", entidade=self.entidade_a
+        )
+        Divida.objects.create(
+            entidade=self.entidade_a,
+            responsavel=resp_inc,
+            tipoCobranca=self.tipo,
+            numeroCobranca="DIV-SEM-HON-1",
+            dataVencimento=datetime.date(2025, 5, 10),
+            valorCobranca=Decimal("200.00"),
+            escola=None,
+        )
+        res_inc = self.client.get(
+            reverse("cobranca:extrato-sem-honorarios", args=[resp_inc.id])
+        )
+        self.assertEqual(res_inc.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_inc.content.startswith(b"%PDF"))
