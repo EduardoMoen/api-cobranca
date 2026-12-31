@@ -29,27 +29,30 @@ EXTERNAL_MAX_WORKERS = int(os.getenv("EXTERNAL_API_MAX_WORKERS", "8"))
 EXTERNAL_TIMEOUT = int(os.getenv("EXTERNAL_API_TIMEOUT", "120"))
 EXTERNAL_RETRIES = 4
 # Registros por página pedidos à API externa (menos requisições que o padrão de 20)
-EXTERNAL_PAGE_SIZE = 500
+EXTERNAL_PAGE_SIZE = int(os.getenv("EXTERNAL_API_PAGE_SIZE", "500"))
 
 _thread_local = threading.local()
 
 
 def _external_headers():
-    token = os.getenv("API_TOKEN")
+    token = (os.getenv("API_TOKEN") or "").strip()
+    if not token:
+        raise ExternalApiError("Variável API_TOKEN não configurada no servidor.")
     return {
         "X-API-KEY": token,
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; CremovaleCobranca/1.0)",
     }
 
 
 def _session() -> requests.Session:
-    """Uma sessão HTTP por thread: reaproveita a conexão TLS entre as páginas."""
+    """Uma sessão HTTP por thread: reaproveita a conexão TLS e atualiza os headers."""
     session = getattr(_thread_local, "session", None)
     if session is None:
         session = requests.Session()
-        session.headers.update(_external_headers())
         _thread_local.session = session
+    session.headers.update(_external_headers())
     return session
 
 
@@ -127,10 +130,27 @@ def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE, extra_pa
     def params(**kw):
         return {**extras, **kw}
 
-    primeira, motivo = _get_page_detalhado(url, params(PageSize=page_size))
+    primeira, motivo = _get_page_detalhado(url, params(PageIndex=0, PageSize=page_size))
+    usar_page_size = True
+    if primeira is None and page_size > 20:
+        logger.warning(
+            "Falha ao obter 1ª página com PageSize=%s (%s); tentando novamente sem PageSize.",
+            page_size,
+            motivo,
+        )
+        primeira_padrao, motivo_padrao = _get_page_detalhado(url, params(PageIndex=0))
+        if primeira_padrao is not None:
+            primeira = primeira_padrao
+            usar_page_size = False
+        else:
+            motivo = f"{motivo} | sem PageSize: {motivo_padrao}"
+
     if primeira is None:
         # Quem chama (_importar_da_api e a importação com boletos) devolve 502 com este motivo
         raise ExternalApiError(f"Não foi possível obter a 1ª página da API: {motivo}")
+
+    def page_params(indice: int):
+        return params(PageIndex=indice, PageSize=page_size) if usar_page_size else params(PageIndex=indice)
 
     total_paginas = int(primeira.get("totalPages") or 0)
     total_registros = int(primeira.get("totalRecords") or 0)
@@ -148,7 +168,7 @@ def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE, extra_pa
         with ThreadPoolExecutor(max_workers=max(1, EXTERNAL_MAX_WORKERS)) as executor:
             resultados = list(
                 executor.map(
-                    lambda i: _get_page_detalhado(url, params(PageIndex=i, PageSize=page_size)),
+                    lambda i: _get_page_detalhado(url, page_params(i)),
                     restantes,
                 )
             )
@@ -160,7 +180,7 @@ def buscar_todas_paginas(url: str, page_size: int = EXTERNAL_PAGE_SIZE, extra_pa
 
     # 2) De novo, uma de cada vez
     for indice in list(falhas):
-        data, motivo = _get_page_detalhado(url, params(PageIndex=indice, PageSize=page_size))
+        data, motivo = _get_page_detalhado(url, page_params(indice))
         if data is None:
             falhas[indice] = motivo
         else:
@@ -261,13 +281,7 @@ def enviar_baixa_api(parcela: AcordoParcela, divida: Divida, valor: Decimal):
     url = "https://7edu-br-accountsreceiving-staging-api.educadventista.org/api/v2/cobrancas/boletos/recebidos/"
     # url = "https://7edu-br-accountsreceiving-api.educadventista.org/api/v2/cobrancas/boletos/recebidos/"
 
-    token = os.getenv("API_TOKEN")
-
-    headers = {
-        "X-API-KEY": token,
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
-    }
+    headers = _external_headers()
 
     payload = {
         "codigoCarne": divida.codigoCobranca,
