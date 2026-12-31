@@ -110,7 +110,6 @@ def _desenhar_pagina_carta(canvas, doc, endereco: str, fone: str, data_extenso: 
     canvas.setFont("Helvetica", 8)
     canvas.drawCentredString(width / 2, 24, endereco)
     canvas.drawCentredString(width / 2, 13, fone)
-    canvas.drawRightString(width - 44, 18, f"Página {doc.page}")
 
     canvas.restoreState()
 
